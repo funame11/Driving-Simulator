@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+<script type="module">
+import * as T from 'three';
+const q=new URLSearchParams(location.search),a=+q.get('a'),n=+q.get('n');
+const V=new Float32Array(await(await fetch('/.ginza/out/v.bin')).arrayBuffer()),N=V.length/9,pts=await(await fetch('/.ginza/out/pts.json')).json();
+const col=new Uint8Array(N*3*4);for(let i=0;i<N;i++)for(let k=0;k<3;k++){const o=(i*3+k)*4,v=i+1;col[o]=v&255;col[o+1]=v>>8&255;col[o+2]=v>>16;col[o+3]=255}
+const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(V,3));g.setAttribute('c',new T.BufferAttribute(col,4,true));
+const m=new T.ShaderMaterial({side:2,vertexShader:'attribute vec4 c;varying vec4 v;void main(){v=c;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'varying vec4 v;void main(){gl_FragColor=v;}'});
+const s=new T.Scene();s.add(new T.Mesh(g,m));s.children[0].frustumCulled=false;
+const fl=new T.Mesh(new T.PlaneGeometry(4000,4000).rotateX(-Math.PI/2),new T.ShaderMaterial({vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'void main(){gl_FragColor=vec4(0.);}'}));s.add(fl);
+const R=448,r=new T.WebGLRenderer(),rt=new T.WebGLRenderTarget(R,R),buf=new Uint8Array(R*R*4);
+const best=new Float32Array(N).fill(1e9),cnt=new Uint32Array(N),cam=new T.PerspectiveCamera(92,1,.4,1600);
+const D=[[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0]];
+for(let i=a;i<pts.length;i+=n){const[x,z]=pts[i],y=1.3+(i%3)*.9,t=i*.7;cam.position.set(x,y,z);
+ for(const d of D){const c=Math.cos(t),S=Math.sin(t);cam.up.set(d[1]?1:0,d[1]?0:1,0);cam.lookAt(x+d[0]*c-d[2]*S,y+d[1],z+d[0]*S+d[2]*c);r.setRenderTarget(rt);r.render(s,cam);r.readRenderTargetPixels(rt,0,0,R,R,buf);
+ let last=0;for(let k=0;k<buf.length;k+=4){const v=buf[k]|buf[k+1]<<8|buf[k+2]<<16;if(!v)continue;cnt[v-1]++;if(v!==last){last=v;const o=(v-1)*9;const e=Math.hypot((V[o]+V[o+3]+V[o+6])/3-x,(V[o+1]+V[o+4]+V[o+7])/3-y,(V[o+2]+V[o+5]+V[o+8])/3-z);if(e<best[v-1])best[v-1]=e}}}
+ window.prog=i}
+const st=(name,A)=>fetch('/put/'+name+a,{method:'POST',body:A.buffer});
+await st('best',best);await st('cnt',cnt);document.title='done';
+</script>

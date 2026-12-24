@@ -11,6 +11,8 @@ import { TrafficSim } from './traffic/sim';
 import { TrafficView } from './traffic/view';
 import { buildCity } from './world/city';
 import { Environment } from './world/env';
+import { buildGinza } from './world/ginza';
+import { loadGinza, type GinzaData } from './world/ginza-data';
 import { Materials, setMaterialQuality, type Quality } from './world/materials';
 import { buildParking } from './world/parking';
 import { buildSchool } from './world/school';
@@ -19,7 +21,9 @@ import { findTarget, measureStall, type StallPose } from './world/stall';
 import type { Stall, World } from './world/types';
 
 export type CameraMode = 'cockpit' | 'chase' | 'top' | 'menu' | 'result';
-const BUILD: Record<string, (m: Materials) => World> = { school: buildSchool, parking: buildParking, city: buildCity, suburb: buildSuburb };
+/** 銀座だけは、先に街のデータを読み込んでおく */
+let ginza: GinzaData | null = null;
+const BUILD: Record<string, (m: Materials) => World> = { school: buildSchool, parking: buildParking, city: buildCity, suburb: buildSuburb, ginza: (m) => buildGinza(m, ginza!) };
 const OTHER_CAR = '他の車';
 const PARKED = '停車中の車';
 
@@ -121,7 +125,9 @@ export class Session {
   }
 
   /** keep: 今の車の状態を保ったまま作り直す（画質を変えたとき） */
-  loadWorld(s: Settings, keep = false) {
+  async loadWorld(s: Settings, keep = false) {
+    const { place } = s;
+    if (place === 'ginza') ginza ??= await loadGinza();
     this.disposeCar();
     this.disposeTraffic();
     if (this.world) {
@@ -130,7 +136,7 @@ export class Session {
       this.mats?.dispose();
     }
     this.mats = new Materials();
-    this.world = BUILD[s.place](this.mats);
+    this.world = BUILD[place](this.mats);
     this.scene.add(this.world.root);
     this.grid = new ColliderGrid(this.world.colliders);
     this.free = this.world.stalls.filter((p) => !this.world.colliders.some((c) => c.label === PARKED && Math.hypot(c.x - p.x, c.z - p.z) < 1.5));
@@ -189,7 +195,7 @@ export class Session {
     const w = this.world;
     if (!w.lanes || !w.traffic || !s.traffic) return;
     const n = this.quality === 'low' ? Math.ceil(w.traffic * 0.7) : w.traffic;
-    this.traffic = new TrafficSim(w.lanes, w.signals, n, this.vehicle.origin(new Vector3()), w.id === 'suburb' || w.id === 'city' ? undefined : [0, 1, 2, 3]);
+    this.traffic = new TrafficSim(w.lanes, w.signals, n, this.vehicle.origin(new Vector3()), w.id === 'suburb' || w.id === 'city' || w.id === 'ginza' ? undefined : [0, 1, 2, 3]);
     this.trafficView = new TrafficView(this.traffic, w.ground, this.quality === 'high');
     this.scene.add(this.trafficView.group);
   }

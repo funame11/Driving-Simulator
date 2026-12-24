@@ -62,11 +62,11 @@ function begin() {
   // ---- 読み込み ----
   let queue = Promise.resolve();
   /** 重い処理の前に「読み込んでいます」を画面に出してから実行する */
-  function busy(work: () => void) {
+  function busy(work: () => void | Promise<void>) {
     queue = queue.then(async () => {
       loading.hidden = false;
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-      work();
+      await work();
       layout();
       quality.pause();
       last = 0;
@@ -99,10 +99,10 @@ function begin() {
 
   function change(kind: Change) {
     saveSettings(s);
-    if (kind === 'place') void busy(() => { session.loadWorld(s); cold(); });
+    if (kind === 'place') void busy(async () => { await session.loadWorld(s); cold(); });
     else if (kind === 'quality') {
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
-      void busy(() => { session.setQuality(quality.level); session.loadWorld(s, true); });
+      void busy(() => { session.setQuality(quality.level); return session.loadWorld(s, true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
     else if (kind === 'spawn') { session.loadCar(s); cold(); layout(); }
     else if (kind === 'mood') session.loadMood(s);
@@ -545,8 +545,8 @@ function begin() {
 
   session.setQuality(quality.level);
   session.fov = s.fov;
-  void busy(() => {
-    if (!session.world) session.loadWorld(s);
+  void busy(async () => {
+    if (!session.world) await session.loadWorld(s);
     cold();
   }).then(() => requestAnimationFrame(frame));
 }

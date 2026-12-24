@@ -530,7 +530,7 @@ export class Kit {
 }
 
 export type SignKind =
-  | 'stop' | 'slow' | 'crossing' | 'rail' | 'noparking' | 'oneway' | 'curve' | 'merge' | 'ic' | 'exit' | 'toll' | 'parking' | 'km'
+  | 'stop' | 'slow' | 'crossing' | 'rail' | 'noparking' | 'noentry' | 'oneway' | 'onewayR' | 'curve' | 'merge' | 'ic' | 'exit' | 'toll' | 'parking' | 'km'
   | 'limit20' | 'limit30' | 'limit40' | 'limit50' | 'limit80' | 'limit100' | 's-course' | 'crank' | 'hill' | 'parallel' | 'garage' | 'start';
 
 interface Face {
@@ -617,6 +617,17 @@ const triangle = (text: string, sub?: string): Face => ({
   },
 });
 
+const oneway = (right: boolean): Face => ({
+  w: 256, h: 110,
+  draw(g) {
+    if (right) { g.translate(256, 0); g.scale(-1, 1); }
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 110);
+    g.fillStyle = '#1558a8'; g.fillRect(6, 6, 244, 98);
+    g.fillStyle = '#fff'; g.fillRect(76, 40, 150, 30);
+    g.beginPath(); g.moveTo(26, 55); g.lineTo(86, 18); g.lineTo(86, 92); g.fill();
+  },
+});
+
 const faces: Record<SignKind, Face> = {
   stop: triangle('止まれ', 'STOP'),
   slow: triangle('徐行', 'SLOW'),
@@ -652,15 +663,9 @@ const faces: Record<SignKind, Face> = {
     g.strokeStyle = '#c8202b'; g.lineWidth = 26;
     g.beginPath(); g.moveTo(62, 62); g.lineTo(194, 194); g.stroke();
   }, '#c8202b', '#1e4fa0'),
-  oneway: {
-    w: 256, h: 110,
-    draw(g) {
-      g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 110);
-      g.fillStyle = '#1558a8'; g.fillRect(6, 6, 244, 98);
-      g.fillStyle = '#fff'; g.fillRect(76, 40, 150, 30);
-      g.beginPath(); g.moveTo(26, 55); g.lineTo(86, 18); g.lineTo(86, 92); g.fill();
-    },
-  },
+  noentry: disc((g) => { g.fillStyle = '#fff'; g.fillRect(48, 106, 160, 44); }, '#c8202b', '#c8202b'),
+  oneway: oneway(false),
+  onewayR: oneway(true),
   ic: label('高速道路 入口\n環状自動車道', '#0a7a4b', '#fff', 640, 300, 2.2),
   exit: label('出口 IC\n一般道路', '#0a7a4b', '#fff', 512, 300, 3.4),
   toll: label('料金所  ETC 20km/h', '#0a7a4b', '#fff', 896, 160, 1.5),

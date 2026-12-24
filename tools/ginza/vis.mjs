@@ -1,0 +1,3 @@
+import {createRequire} from 'module';const {chromium}=createRequire(import.meta.url)('playwright');const n=+process.argv[2];
+const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+await Promise.all([...Array(n).keys()].map(async a=>{const p=await b.newPage();p.on('pageerror',e=>{console.log(e.message);process.exit(1)});await p.goto(`http://127.0.0.1:8123/tools/ginza/vis.html?a=${a}&n=${n}`);const t=setInterval(async()=>console.log(a,await p.evaluate('window.prog').catch(()=>0)),20000);await p.waitForFunction(()=>document.title==='done',null,{timeout:540000});clearInterval(t)}));await b.close();

@@ -6,11 +6,14 @@ import { Vehicle } from '../src/physics/vehicle';
 import { TrafficSim } from '../src/traffic/sim';
 import { Materials } from '../src/world/materials';
 import { buildCity } from '../src/world/city';
+import { buildGinza } from '../src/world/ginza';
+import { ginzaBytes, parseGinza } from '../src/world/ginza-data';
 import { buildParking } from '../src/world/parking';
 import { buildSchool } from '../src/world/school';
 import { buildSuburb } from '../src/world/suburb';
 
-const worlds = [buildSchool, buildParking, buildCity, buildSuburb].map((f) => f(new Materials()));
+const ginza = await parseGinza(ginzaBytes());
+const worlds = [buildSchool, buildParking, buildCity, buildSuburb, (m: Materials) => buildGinza(m, ginza)].map((f) => f(new Materials()));
 
 describe.each(worlds.map((w) => [w.name, w] as const))('%s', (_n, w) => {
   test('どの開始位置も道路の上で、どの車種でも何にもぶつからない', () => {
@@ -70,6 +73,32 @@ test('他の車は、道をふさいで止まっているプレイヤーの手�
   }
   expect(min).toBeGreaterThan(3.6);
   expect(min).toBeLessThan(12);
+});
+
+test('銀座の車線は、どこも実際の車道の上にある', () => {
+  const w = worlds[4];
+  const off: string[] = [];
+  for (const l of w.lanes!.lanes) for (let i = 0; i < l.x.length; i += 4) {
+    const [x, z] = [l.x[i], l.z[i]];
+    if (Math.abs(x) > 330 || Math.abs(z) > 330) continue;
+    if ([-0.75, 0, 0.75].some((o) => w.ground.surface(x + o, z).kind !== 'road' || w.ground.surface(x, z + o).kind !== 'road')) off.push(`${x.toFixed(0)},${z.toFixed(0)}`);
+  }
+  expect(off).toEqual([]);
+});
+
+test('銀座の車線の上に、柱や建物が出ていない', () => {
+  const w = worlds[4];
+  const grid = new ColliderGrid(w.colliders);
+  const hit = new Set<string>();
+  for (const l of w.lanes!.lanes) for (let i = 0; i < l.x.length; i += 2) for (const c of grid.near(l.x[i], l.z[i], 3, [])) {
+    if (c.label === '街の端') continue;
+    const [dx, dz] = [l.x[i] - c.x, l.z[i] - c.z];
+    const u = Math.abs(dx * Math.cos(c.rot) - dz * Math.sin(c.rot)) - c.hx;
+    const v = Math.abs(dx * Math.sin(c.rot) + dz * Math.cos(c.rot)) - c.hz;
+    if (Math.hypot(Math.max(u, 0), Math.max(v, 0)) - c.r < 0.9) hit.add(`${c.label} ${c.x.toFixed(0)},${c.z.toFixed(0)}`);
+  }
+  for (const c of w.colliders) if (c.r && w.ground.surface(c.x, c.z).kind !== 'walk') hit.add(`車道の${c.label} ${c.x.toFixed(0)},${c.z.toFixed(0)}`);
+  expect([...hit]).toEqual([]);
 });
 
 test('坂道コースの頂上は、ふもとより1.5mほど高い', () => {
