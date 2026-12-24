@@ -113,6 +113,36 @@ float vnoise(vec2 p) {
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
 }`;
 
+/** 街の窓ガラスの映り込み。glassy（0..1）を求めたあとの fragment shader に足す。pane は窓1枚ごとに変わる値 */
+const glassFacade = (src: string, pane: string) => src
+  // ガラスは1枚ごとにわずかに傾いていて、映り込みが窓ごとにずれる
+  .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    {
+      vec2 pane = ${pane};
+      vec3 tilt = vec3(h21(pane + 3.0) - 0.5, h21(pane + 17.0) - 0.5, h21(pane + 31.0) - 0.5) * 0.045;
+      normal = normalize(normal + mat3(viewMatrix) * tilt * glassy);
+    }`)
+  // 低い角度の映り込みは、空ではなく向かいの建物になる
+  .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+    #if defined(RE_IndirectSpecular) && defined(USE_ENVMAP)
+    {
+      vec3 back = reflect(normalize(vWp - cameraPosition), inverseTransformDirection(normal, viewMatrix));
+      float line = 0.42 + 0.3 * h21(floor(vec2(vWp.x + vWp.z + back.x * 40.0, 1.0) / 9.0));
+      radiance *= mix(0.16, 1.0, smoothstep(line - 0.02, line + 0.02, back.y + vWp.y * 0.006));
+    }
+    #endif`)
+  // 軽い画質には空の映り込みがないので、空の明るさだけを足す
+  .replace('#include <opaque_fragment>', `
+    #if defined(LAMBERT) && NUM_HEMI_LIGHTS > 0
+    {
+      vec3 ray = normalize(vWp - cameraPosition);
+      vec3 face = inverseTransformDirection(normal, viewMatrix);
+      float fresnel = 0.05 + 0.6 * pow(1.0 - abs(dot(ray, face)), 3.0);
+      outgoingLight += glassy * fresnel * hemisphereLights[0].skyColor * mix(0.05, 0.3, smoothstep(0.3, 0.6, reflect(ray, face).y + vWp.y * 0.006));
+    }
+    #endif
+    #include <opaque_fragment>`);
+
 /** 遠くの葉が消えてしまわないように、縮小したぶん不透明にする */
 const LEAF_ALPHA = `
   #ifdef USE_MAP
@@ -314,18 +344,38 @@ export class Materials {
       map.flipY = false;
       map.needsUpdate = true;
     }
-    const m = this.own(shade(mat({ map, color: map ? 0xffffff : 0x9a9a98, rough: 0.62, metal: 0.08, env: 0.7, emissive: 0xffffff }), 'city', {
-      // 近くで見たときに、ぼやけた写真がのっぺりしないよう、細かいむらを足す
+    // 近くで見たときの、塗り壁や石の細かい肌
+    const grain = photo('plaster');
+    const m = this.own(shade(mat({ map, color: map ? 0xffffff : 0x9a9a98, rough: 0.8, metal: 0, env: 1, emissive: 0xffffff }), 'city', {
+      uniforms: { grain: { value: grain } },
+      head: 'uniform sampler2D grain;\nvarying float vKind;\nvarying float vGlazed;',
+      // 暗く青みのあるところをガラスとみなし、残りを壁として肌を足す
       color: `
         vec2 wq = vec2(abs(vWn.x) > abs(vWn.z) ? vWp.z : vWp.x, vWp.y);
-        diffuseColor.rgb *= 0.95 + 0.1 * vnoise(wq * vec2(9.0, 7.0));`,
+        float lumP = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+        float glassy = smoothstep(0.17, 0.07, lumP + 0.5 * max(0.0, diffuseColor.r - diffuseColor.b)) * step(abs(vWn.y), 0.5);
+        ${grain ? 'float skin = dot(texture2D(grain, wq * 0.7).rgb, vec3(0.333)) / max(0.05, dot(textureLod(grain, wq * 0.7, 8.0).rgb, vec3(0.333)));' : 'float skin = 0.9 + 0.2 * vnoise(wq * 9.0);'}
+        // 石板・タイル・金属板の目地。壁ごとに種類が決まっている
+        vec2 unit = vKind < 0.3 ? vec2(0.9, 0.6) : vKind < 0.55 ? vec2(0.3, 0.1) : vKind < 0.8 ? vec2(1.2, 2.4) : vec2(1.8, 0.9);
+        vec2 tq = wq / unit;
+        if (vKind < 0.55) tq.x += 0.5 * mod(floor(tq.y), 2.0);
+        vec2 te = min(fract(tq), 1.0 - fract(tq)) * unit;
+        vec2 tp = vec2(length(vec2(dFdx(wq.x), dFdy(wq.x))), length(vec2(dFdx(wq.y), dFdy(wq.y))));
+        vec2 jw = vec2(vKind >= 0.3 && vKind < 0.55 ? 0.004 : 0.008);
+        vec2 jl = clamp((jw - te) / max(tp, vec2(1e-4)) + 0.5, 0.0, 1.0) * min(vec2(1.0), 2.0 * jw / max(tp, vec2(1e-4)));
+        float joint = max(jl.x, jl.y) * step(abs(vWn.y), 0.5) * (1.0 - glassy);
+        float slab = (h21(floor(tq) + vKind * 91.0) - 0.5) * clamp(1.4 - 1.4 * max(tp.x / unit.x, tp.y / unit.y) * 2.0, 0.0, 1.0) * step(abs(vWn.y), 0.5);
+        diffuseColor.rgb *= (1.0 - 0.5 * joint) * (1.0 + 0.13 * slab);
+        diffuseColor.rgb *= mix(mix(1.0, skin, 0.8) * (0.96 + 0.08 * vnoise(wq * vec2(1.1, 0.23))), 0.72, glassy);`,
+      rough: 'roughnessFactor = mix(roughnessFactor, 0.07, glassy);',
     }));
     const base = m.onBeforeCompile;
     m.onBeforeCompile = (sh, r) => {
       base.call(m, sh, r);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float kind; varying float vKind; varying float vGlazed;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlazed = step(1.5, kind); vKind = kind - 2.0 * vGlazed;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `
         {
-          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+          float lum = lumP;
           vec2 room = floor(wq / vec2(3.2, 3.5));
           float seed = h21(room + floor(abs(vWn.xz) * 7.0));
           float lit = step(0.5, seed) * step(abs(vWn.y), 0.5) * step(3.6, vWp.y);
@@ -333,8 +383,74 @@ export class Materials {
           // 1部屋を2枚の窓に分け、窓と窓、階と階のあいだは暗く残す
           vec2 win = fract(wq / vec2(1.6, 3.5));
           float glass = smoothstep(0.05, 0.09, win.x) * smoothstep(0.95, 0.91, win.x) * smoothstep(0.24, 0.28, win.y) * smoothstep(0.9, 0.84, win.y);
-          float pane = smoothstep(0.15, 0.03, lum) * glass * mix(0.6, 1.0, win.y);
+          float pane = (1.0 - vGlazed) * smoothstep(0.15, 0.03, lum) * glass * mix(0.6, 1.0, win.y);
           totalEmissiveRadiance *= lamp * lit * pane * (0.25 + seed * 0.5) + diffuseColor.rgb * vec3(1.0, 0.82, 0.62) * (0.1 + 0.5 * exp(-max(vWp.y, 0.0) / 9.0));
+        }`);
+      sh.fragmentShader = glassFacade(sh.fragmentShader, 'floor(wq / vec2(1.6, 1.75))');
+    };
+    this.lit(m);
+    return m;
+  }
+
+  /**
+   * 写真から位置を読み取って作り直した窓。1枚の四角の中に、壁の厚み・枠・桟・ブラインド・映り込みを計算で描く。
+   * uv は左下からの長さ [m]、属性 span は窓の幅と高さ、tone は窓の色、skin は壁の色
+   */
+  cityWindow() {
+    const m = this.own(shade(mat({ rough: 0.5, env: 1, emissive: 0xffffff, layer: 1 }), 'citywin', {
+      head: `
+        varying vec2 vAt; flat varying vec2 vSpan; flat varying vec3 vTone; flat varying vec3 vSkin; flat varying float vId;
+        // 太さ w の線。遠くで細くなりすぎたら、そのぶん薄くする
+        float bar(float d, float w, float f) { return clamp((w - abs(d)) / max(f, 1e-4) + 0.5, 0.0, 1.0) * min(1.0, 2.0 * w / max(f, 1e-4)); }`,
+      color: `
+        vec3 wn = normalize(vWn);
+        vec3 look = normalize(vWp - cameraPosition);
+        vec2 slope = vec2(dot(look, vec3(wn.z, 0.0, -wn.x)), look.y) / max(0.08, -dot(look, wn));
+        vec2 px = vec2(length(vec2(dFdx(vAt.x), dFdy(vAt.x))), length(vec2(dFdx(vAt.y), dFdy(vAt.y))));
+        float near = clamp(1.6 - 14.0 * max(px.x, px.y), 0.0, 1.0);
+        float deep = min(0.16, min(vSpan.x, vSpan.y) * 0.16) * near;
+        vec2 q = vAt + slope * deep;                       // 奥まったガラス面での位置
+        vec2 gap = min(q, vSpan - q);
+        float side = step(min(gap.x, gap.y), 0.0);          // 壁の厚みの部分
+        float cols = max(1.0, floor(vSpan.x / 1.25 + 0.4));
+        vec2 cell = vec2(vSpan.x / cols, vSpan.y);
+        float ci = clamp(floor(q.x / cell.x), 0.0, cols - 1.0);
+        float seed = h21(vec2(ci * 3.7 + 1.0, vId * 0.37));
+        float inx = q.x - ci * cell.x;
+        float fw = clamp(min(vSpan.x, vSpan.y) * 0.05, 0.03, 0.06);
+        float frame = max(max(bar(gap.x, fw, px.x), bar(gap.y, fw, px.y)), cols > 1.0 ? bar(min(inx, cell.x - inx), fw * 0.55, px.x) : 0.0);
+        if (vSpan.y > 1.9) frame = max(frame, bar(q.y - vSpan.y * 0.72, fw * 0.6, px.y));
+        if (vSpan.y > 1.1 && vSpan.y <= 1.9 && cols == 1.0 && vSpan.x > 0.9) frame = max(frame, bar(q.x - vSpan.x * 0.5, fw * 0.6, px.x));
+        frame *= 1.0 - side;
+        float wallL = dot(vSkin, vec3(0.3, 0.6, 0.1));
+        vec3 steel = wallL < 0.12 ? vec3(0.05) : mix(vec3(0.30, 0.31, 0.32), vSkin, 0.35);
+        // 部屋の中：上は天井、下は暗い床。ところどころブラインドが下りている
+        float hy = clamp(q.y / vSpan.y, 0.0, 1.0);
+        float blind = step(0.52, seed) * smoothstep(0.0, 0.02, hy - (1.0 - fract(seed * 13.0) * 0.95));
+        vec3 room = vTone * mix(0.42, 0.75, hy * hy) * (0.8 + 0.4 * fract(seed * 31.0));
+        float slat = mix(0.86, 0.72 + 0.28 * smoothstep(0.1, 0.5, abs(fract(q.y / 0.09) - 0.5)), clamp(1.0 - px.y * 22.0, 0.0, 1.0));
+        room = mix(room, mix(vTone, vec3(0.42, 0.42, 0.40), 0.45) * slat, blind * 0.75);
+        // 上と左右の縁が落とす影
+        float dark = mix(0.55, 1.0, smoothstep(0.0, 0.35, gap.y + step(q.y, vSpan.y * 0.5))) * mix(0.8, 1.0, smoothstep(0.0, 0.15, gap.x));
+        vec3 cut = vSkin * (q.y < 0.0 ? 1.08 : q.y > vSpan.y ? 0.42 : 0.7);
+        diffuseColor.rgb = mix(mix(room * dark, steel * dark, frame), cut, side);
+        float glassy = (1.0 - frame) * (1.0 - side);`,
+      rough: 'roughnessFactor = mix(0.55, blind > 0.5 ? 0.16 : 0.05, glassy);',
+    }));
+    const base = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      base.call(m, sh, r);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec2 at; attribute vec2 span; attribute vec3 tone; attribute vec3 skin;\nvarying vec2 vAt; flat varying vec2 vSpan; flat varying vec3 vTone; flat varying vec3 vSkin; flat varying float vId;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = at; vSpan = span; vTone = tone * tone; vSkin = skin * skin; vId = float(gl_VertexID / 4);');
+      sh.fragmentShader = glassFacade(sh.fragmentShader, 'vec2(ci, vId * 0.31)').replace('#include <emissivemap_fragment>', `
+        {
+          // 階ごとにまとまって明かりがつく
+          float floorLit = h21(vec2(floor(vId / 5.0), 3.0));
+          float on = step(0.45, seed * 0.55 + floorLit * 0.6);
+          vec3 lamp = mix(vec3(1.0, 0.76, 0.48), vec3(0.88, 0.95, 1.0), step(0.45, floorLit));
+          float strips = 0.55 + 0.45 * smoothstep(0.5, 1.0, hy);
+          totalEmissiveRadiance *= lamp * on * glassy * strips * (0.22 + 0.4 * fract(seed * 7.0)) * mix(1.0, 0.7 * slat, blind) + diffuseColor.rgb * side * 0.2;
         }`);
     };
     this.lit(m);

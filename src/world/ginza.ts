@@ -48,6 +48,7 @@ export function buildGinza(m: Materials, data: GinzaData): World {
 
   ground(root, b, m, data, map);
   const bases = photoWalls(root, m, data);
+  windows(root, m, data);
 
   // ---- 建物の足もと ----
   const near = new Map<number, Base[]>();
@@ -519,6 +520,7 @@ function sheetLoop(b: Builder, m: Materials, loop: XZ[]) {
 function photoWalls(root: Group, m: Materials, data: GinzaData): (Base & { front: boolean })[] {
   const wall = data.get('wall');
   const p = data.get('pos');
+  const glazed = data.get('wallW');
   const uv = data.get('uv');
   const idx = data.get('idx');
   const N = p.length / 3;
@@ -529,7 +531,7 @@ function photoWalls(root: Group, m: Materials, data: GinzaData): (Base & { front
     s[1] += wall[i + 2] * 3;
     sum.set(wall[i], s);
   }
-  const out = new Map([...sum].map(([page, [nv, ni]]) => [page, { pos: new Float32Array(nv * 3), nor: new Float32Array(nv * 3), uv: new Float32Array(nv * 2), idx: new Uint32Array(ni), v: 0, i: 0 }]));
+  const out = new Map([...sum].map(([page, [nv, ni]]) => [page, { pos: new Float32Array(nv * 3), nor: new Float32Array(nv * 3), uv: new Float32Array(nv * 2), kind: new Float32Array(nv), idx: new Uint32Array(ni), v: 0, i: 0 }]));
   let v0 = 0;
   let i0 = 0;
   for (let w = 0; w < wall.length; w += 3) {
@@ -550,8 +552,13 @@ function photoWalls(root: Group, m: Materials, data: GinzaData): (Base & { front
       nz += bx * cy - by * cx;
     }
     const l = Math.hypot(nx, ny, nz) || 1;
+    // 同じ平面の上にある壁は、同じ仕上げにする
+    const plane = Math.round((nx * at(i0, 0) + nz * at(i0, 2)) / l) * 0.618 + Math.round((Math.atan2(nz, nx) * 12) / Math.PI) * 0.377;
+    // 窓を別に作ってある壁は 2 を足して、写真の暗いところに明かりをともさないようにする
+    const kind = plane - Math.floor(plane) + (glazed[w / 3] ? 2 : 0);
     for (let i = 0; i < nv; i++) {
       const j = o.v + i;
+      o.kind[j] = kind;
       for (let c = 0; c < 3; c++) o.pos[j * 3 + c] = p[c * N + v0 + i] * data.unit;
       o.nor.set([nx / l, ny / l, nz / l], j * 3);
       o.uv[j * 2] = uv[v0 + i] / 65535;
@@ -568,6 +575,7 @@ function photoWalls(root: Group, m: Materials, data: GinzaData): (Base & { front
     g.setAttribute('position', new BufferAttribute(o.pos, 3));
     g.setAttribute('normal', new BufferAttribute(o.nor, 3));
     g.setAttribute('uv', new BufferAttribute(o.uv, 2));
+    g.setAttribute('kind', new BufferAttribute(o.kind, 1));
     g.setIndex(new BufferAttribute(o.idx, 1));
     const mesh = new Mesh(g, m.cityPhoto(data.pages[page] ?? null));
     mesh.castShadow = true;
@@ -580,4 +588,61 @@ function photoWalls(root: Group, m: Materials, data: GinzaData): (Base & { front
   const f = data.get('baseF');
   const n = h.length;
   return Array.from(h, (top, i) => ({ x0: bp[i] * data.unit, z0: bp[n + i] * data.unit, x1: bp[2 * n + i] * data.unit, z1: bp[3 * n + i] * data.unit, h: top, front: !!f[i], main: false }));
+}
+
+/** 写真から読み取った位置に窓をはめる。見えない区画を省けるよう、120m ごとに分ける */
+function windows(root: Group, m: Materials, data: GinzaData) {
+  const P = data.get('winP');
+  const C = data.get('winC');
+  const n = P.length / 6;
+  const at = (c: number, i: number) => P[c * n + i] * data.unit;
+  const blocks = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    const key = `${Math.floor(at(0, i) / 120)},${Math.floor(at(2, i) / 120)}`;
+    const list = blocks.get(key);
+    if (list) list.push(i);
+    else blocks.set(key, [i]);
+  }
+  const material = m.cityWindow();
+  for (const list of blocks.values()) {
+    const N = list.length * 4;
+    const pos = new Float32Array(N * 3);
+    const nor = new Float32Array(N * 3);
+    const uv = new Float32Array(N * 2);
+    const span = new Float32Array(N * 2);
+    const tone = new Uint8Array(N * 3);
+    const skin = new Uint8Array(N * 3);
+    const idx = new Uint32Array(list.length * 6);
+    list.forEach((i, k) => {
+      const [x, y, z, dx, dz, h] = [0, 1, 2, 3, 4, 5].map((c) => at(c, i));
+      const w = Math.hypot(dx, dz);
+      const nx = -dz / w;
+      const nz = dx / w;
+      for (let c = 0; c < 4; c++) {
+        const j = k * 4 + c;
+        const s = c === 1 || c === 2 ? 1 : 0;
+        const t = c > 1 ? 1 : 0;
+        pos.set([x + dx * s + nx * 0.02, y + h * t, z + dz * s + nz * 0.02], j * 3);
+        nor.set([nx, 0, nz], j * 3);
+        uv.set([w * s, h * t], j * 2);
+        span.set([w, h], j * 2);
+        for (let q = 0; q < 3; q++) {
+          tone[j * 3 + q] = C[q * n + i];
+          skin[j * 3 + q] = C[(q + 3) * n + i];
+        }
+      }
+      idx.set([0, 1, 2, 0, 2, 3].map((q) => q + k * 4), k * 6);
+    });
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(pos, 3));
+    g.setAttribute('normal', new BufferAttribute(nor, 3));
+    g.setAttribute('at', new BufferAttribute(uv, 2));
+    g.setAttribute('span', new BufferAttribute(span, 2));
+    g.setAttribute('tone', new BufferAttribute(tone, 3, true));
+    g.setAttribute('skin', new BufferAttribute(skin, 3, true));
+    g.setIndex(new BufferAttribute(idx, 1));
+    const mesh = new Mesh(g, material);
+    mesh.receiveShadow = true;
+    root.add(mesh);
+  }
 }

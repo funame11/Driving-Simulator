@@ -78,7 +78,7 @@ def job(t):
                 rec=dict(b=int(b),n=nrm,v=w3,t=tr,d=float(bd),im=None,q=(vs-lo)/np.maximum(sz,1e-6),flat=bool(flat),col=None)
                 if aff is not None:
                     src=np.sqrt(abs(np.linalg.det(aff[:2])))
-                    den=min(max(170/max(bd,1),1.0),8.5 if not flat else 2.5)*SC;den=min(1.6 if roof else den,src*1.15)
+                    den=min(max(170/max(bd,1),1.0),8.5 if not flat else 2.5)*SC;den=min(1.6 if roof else den,src*1.0)
                     pw=int(min(2040,max(4,np.ceil(sz[0]*den)+4)));ph=int(min(2040,max(4,np.ceil(sz[1]*den)+4)))
                     kx=(pw-4)/max(sz[0],1e-6) if pw>4 else 1;ky=(ph-4)/max(sz[1],1e-6) if ph>4 else 1
                     # 行き先の画素 (x,y) -> 面の座標 -> 元の絵
@@ -115,5 +115,5 @@ def job(t):
 if __name__=='__main__':
     with Pool(4) as p:R=[r for x in p.imap_unordered(job,range(len(glob.glob(O+'bldg/*.json'))),1) for r in x]
     R.sort(key=lambda r:(r["b"],-r["d"]))
-    pickle.dump(R,open(O+'walls.pkl','wb'))
+    pickle.dump(R,open(O+'walls_full.pkl','wb'))
     print('walls',len(R),'verts',sum(len(r['v']) for r in R),'tris',sum(len(r['t']) for r in R),'Mpx',sum(r['im'].shape[0]*r['im'].shape[1] for r in R if r['im'] is not None)/1e6,'untex',sum(r['im'] is None for r in R),'bldgs',len({r['b'] for r in R}))

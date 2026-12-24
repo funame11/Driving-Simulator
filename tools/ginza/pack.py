@@ -35,14 +35,14 @@ def lut(c):
     x=np.arange(256,dtype='f4');y=np.clip((x-lo[c]*.82)/(hi[c]+6-lo[c]*.82),0,1.15)
     return y
 L=[lut(c) for c in range(3)];mm=[np.interp(md[c],np.arange(256),L[c]) for c in range(3)];tg=np.mean(mm);tot=0
-for i,p in enumerate(pages):
-    a=np.stack([L[c][p.img[:,:,c]]*(1+(tg/mm[c]-1)*.7) for c in range(3)],2)
+def bake(ip):
+    i,p=ip;a=np.stack([L[c][p.img[:,:,c]]*(1+(tg/mm[c]-1)*.7) for c in range(3)],2)
     g=a.mean(2,keepdims=True);a=g+(a-g)*1.22;a=np.clip(a,0,1)**.92
-    a=a*[.975,1.,1.015]
-    im=(np.clip(a,0.02,.98)*255).astype('u1');bl=cv2.GaussianBlur(im,(0,0),1.1);im=cv2.addWeighted(im,1.35,bl,-.35,0)
-    used=max((q[0]+q[1] for q in p.sh));print(i,'used',used,end=' ')
-    im=im[:min(S,(used+7)//8*8)] if False else im
-    f=f'{OUT}/ginza-{i}.webp';cv2.imwrite(f,im,[cv2.IMWRITE_WEBP_QUALITY,Q]);tot+=os.path.getsize(f)
+    im=(np.clip(a*np.float32([.975,1.,1.015]),0.02,.98)*255).astype('u1');bl=cv2.GaussianBlur(im,(0,0),1.1);im=cv2.addWeighted(im,1.12,bl,-.12,0)
+    f=f'{OUT}/ginza-{i}.webp';cv2.imwrite(f,im,[cv2.IMWRITE_WEBP_QUALITY,Q]);return os.path.getsize(f)
+from concurrent.futures import ThreadPoolExecutor
+cv2.setNumThreads(1)
+with ThreadPoolExecutor(4) as ex:tot=sum(ex.map(bake,enumerate(pages)))
 print('\npages',len(pages),'webp',tot)
 # ---- 壁 ----
 U=50 # 2cm
@@ -53,7 +53,7 @@ for r in R:
     if r['im'] is not None:
         x,y=r['at'];k=r['k'];uv=np.c_[x+2+r['q'][:,0]*k[0],y+2+(1-r['q'][:,1])*k[1]]/S;pg=r['pg']
     else:uv=np.zeros((nv,2));pg=255
-    WB.append((pg,nv,len(r['t']),r['b']));POS.append(v);UVS.append(np.round(uv*65535).astype('u2'));IDX.append(r['t'].astype('u2'))
+    WB.append((pg,nv,len(r['t']),r.get('w',0)));POS.append(v);UVS.append(np.round(uv*65535).astype('u2'));IDX.append(r['t'].astype('u2'))
 road=d['road'].intersection(box(-640,-640,640,640))
 # ---- 建物の足元 ----
 near=prep(road.buffer(16));base=[]
@@ -97,6 +97,7 @@ rl=[r for p in loops(road,.05,4) for r in p]
 arr={}
 def add(k,a,t):arr[k]=(np.asarray(a),t)
 add('wall',np.array([[w[0],w[1],w[2]] for w in WB]),'<u2')
+add('wallW',np.array([w[3] for w in WB]),'<u1')
 P=np.concatenate(POS);add('pos',P.T.ravel(),'<i2');add('uv',np.concatenate(UVS).T.ravel(),'<u2');add('idx',np.concatenate([i.ravel() for i in IDX]),'<u2')
 add('roadN',np.array([len(r) for r in rl]),'<u2');add('roadP',np.round(np.concatenate(rl)*U).T.ravel(),'<i2')
 for k,g,tol in(('walk',walk,.05),('lot',lot.difference(walk.buffer(.001)),.05)):
@@ -105,7 +106,13 @@ lw=[r for p in loops(d['low'].intersection(BB),.1,8) for r in p[:1]];add('lowN',
 il=[r for p in loops(isle,.1,6) for r in p[:1]];add('isleN',np.array([len(r) for r in il]),'<u2');add('isleP',np.round(np.concatenate(il)*U).T.ravel(),'<i2')
 # 高架
 tp,tt,fn,ty=d['hs'];h=ty[tt].mean(1);sel=(h>2)&(np.abs(tp[tt][:,:,[0,2]]).max((1,2))<640);q=np.c_[tp[:,0],ty,tp[:,2]][tt[sel]];add('deck',np.round(q*U).reshape(-1,3).T.ravel(),'<i2');print('deck',sel.sum(),h[sel].min(),h[sel].max())
-json.dump(0,open(O+'x','w'))
+# 窓：左下の位置、横方向、高さ、窓の色、壁の色
+w=np.load(O+'winlist.npy');w=w[np.abs(w[:,[0,2]]).max(1)<640];w=w[np.lexsort((w[:,0]//60,w[:,2]//60))];print('windows',len(w))
+fl=(np.cross(np.c_[w[:,3],np.zeros(len(w)),w[:,4]],[0,1,0])[:,[0,2]]*w[:,12:14]).sum(1)<0;w[fl,0]+=w[fl,3];w[fl,2]+=w[fl,4];w[fl,3:5]*=-1
+add('winP',np.round(w[:,:6]*U).T.ravel(),'<i2')
+def tone(c):
+    a=np.stack([np.interp(c[:,k],np.arange(256),L[k])*(1+(tg/mm[k]-1)*.7) for k in range(3)],1);g=a.mean(1,keepdims=True);a=np.clip(g+(a-g)*1.22,0,1)**.92*[.975,1.,1.015];return np.round(np.clip(a,.02,.98)[:,::-1]*255)
+add('winC',np.c_[tone(w[:,6:9]),tone(w[:,9:12])].T.ravel(),'<u1')
 # ---- 路面標示 ----
 MP=[];MI=[];MC=[];n=0
 for k in range(36):

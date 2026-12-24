@@ -39,7 +39,7 @@ let loaded: Promise<GinzaData> | null = null;
 /** はじめて銀座をえらんだときに1回だけ読み込む */
 export function loadGinza() {
   loaded ??= (async () => {
-    const pages = Object.entries(files).filter(([p]) => p.endsWith('.webp')).sort(([a], [b]) => a.localeCompare(b));
+    const pages = Object.entries(files).filter(([p]) => p.endsWith('.webp')).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
     return parseGinza(ginzaBytes(), await Promise.all(pages.map(([, url]) => imageFrom(url))));
   })();
   loaded.catch(() => { loaded = null; });
