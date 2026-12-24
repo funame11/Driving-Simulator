@@ -63,6 +63,8 @@ export class Session {
   /** 現在のウインカーの点灯（点滅の「点いている」瞬間） */
   blinkOn = false;
   contacts = 0;
+  /** 車内の中央の画面に出す地図 */
+  carMap: ((g: CanvasRenderingContext2D, w: number, h: number) => void) | null = null;
   panels: Panel[] = [];
   /** ふりかえりで真上から映す枠と、画面の高さに収める長さ [m] */
   focus: { stall: Stall; yaw: number; span: number } | null = null;
@@ -306,7 +308,7 @@ export class Session {
       belt: !d.belt, parking: v.input.parkingBrake, lights: d.lights, abs: v.absActive, esc: v.escActive || v.tcsActive, odo: v.odo, powerFlow: p.isEv ? (p.regen > 0 ? -p.regen : p.load) : p.load,
     }, dt);
     this.car.interior.update(dt, {
-      steer: v.steerAngle, blinker: d.blinker, gear: p.gear, wiper: power ? d.wiper : 0, rain: this.env.wet, speed: v.speed, power, camera: this.mirrors.target.back.texture, place: w.name, clock,
+      steer: v.steerAngle, blinker: d.blinker, gear: p.gear, wiper: power ? d.wiper : 0, rain: this.env.wet, speed: v.speed, power, camera: this.mirrors.target.back.texture, place: w.name, clock, map: this.carMap,
     });
     this.moveCamera(dt, d.look);
     this.vel.set(dx * v.speed, 0, dz * v.speed);
@@ -427,6 +429,12 @@ export class Session {
       r.render(this.overlay, this.overlayCam);
       r.autoClear = true;
     }
+  }
+
+  /** 車のいる所と向き */
+  get here() {
+    const p = this.vehicle.origin(new Vector3());
+    return { x: p.x, z: p.z, yaw: this.vehicle.yaw };
   }
 
   /** 車のいる場所の制限速度 [km/h] */

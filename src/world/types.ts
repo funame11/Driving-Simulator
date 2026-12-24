@@ -1,4 +1,5 @@
 import type { Group, Vector3 } from 'three';
+import type { TownMap } from '../nav/town';
 import type { Collider, ColliderGrid, Ground } from '../physics/ground';
 import type { LaneNet } from '../traffic/lanes';
 import type { SignalSystem } from '../traffic/signals';
@@ -35,6 +36,8 @@ export interface World {
   stalls: Stall[];
   lanes: LaneNet | null;
   signals: SignalSystem | null;
+  /** 地図とナビのための情報。なければ、地図は使えない */
+  map?: TownMap;
   /** 走らせる他の車の台数 */
   traffic: number;
   /** 見える距離 [m] */

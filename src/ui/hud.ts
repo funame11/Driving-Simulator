@@ -1,12 +1,14 @@
 import type { Controls, Look } from '../input/controls';
 import type { Session } from '../session';
+import { distance, minutes, sideOf, turnWord, type Guidance, type Turn } from '../nav/navigator';
 import type { StallPose, StallResult } from '../world/stall';
+import { Chart, type Marks, type View } from './chart';
 import { h, ICON, svg, text } from './dom';
 
-export type ToolId = 'belt' | 'engine' | 'parking' | 'light' | 'wiper' | 'hazard' | 'horn' | 'view' | 'mirrors' | 'blinkL' | 'blinkR' | 'tools' | 'menu';
+export type ToolId = 'belt' | 'engine' | 'parking' | 'light' | 'wiper' | 'hazard' | 'horn' | 'view' | 'mirrors' | 'blinkL' | 'blinkR' | 'tools' | 'menu' | 'map';
 const LIGHTS = ['ライト', '車幅灯', 'ロー', 'ハイ'];
 const WIPER = ['ワイパー', '間欠', '低速', '高速'];
-const KEY: Partial<Record<ToolId, string>> = { belt: 'B', engine: 'I', parking: 'Space', light: 'L', wiper: 'O', hazard: 'H', horn: 'G', view: 'V', blinkL: 'Q', blinkR: 'E', mirrors: 'M', tools: 'Tab', menu: 'Esc' };
+const KEY: Partial<Record<ToolId, string>> = { belt: 'B', engine: 'I', parking: 'Space', light: 'L', wiper: 'O', hazard: 'H', horn: 'G', view: 'V', blinkL: 'Q', blinkR: 'E', mirrors: 'M', tools: 'Tab', menu: 'Esc', map: 'N' };
 const LOOK_KEY = { left: 'Z', right: 'C', back: 'X' };
 const SIDE = { left: '左', right: '右', back: 'うしろ' };
 
@@ -37,6 +39,8 @@ export class Hud {
   private stall = h('div', { class: 'stall', role: 'status' });
   private top: HTMLElement;
   private park: ParkPanel;
+  private navi = new NaviCard();
+  readonly mini: MiniMap;
   private frames: Record<'left' | 'right' | 'back', HTMLButtonElement>;
   private caption = { left: h('span'), right: h('span'), back: h('span') };
   private drawer: HTMLElement;
@@ -81,7 +85,8 @@ export class Hud {
       act(t);
     });
     this.park = new ParkPanel();
-    this.top = h('div', { class: 'top' }, this.guide, this.toast, this.stall);
+    this.top = h('div', { class: 'top' }, this.guide, this.navi.root, this.toast, this.stall);
+    this.mini = new MiniMap(() => act('map'));
 
     const look = (dir: 'left' | 'right' | 'back', label: string, icon: string) => this.looker(h('button', { class: `look ${dir}`, type: 'button', tabindex: -1 }, svg(icon), h('span', {}, label)), dir);
     this.drawer = h('div', { class: 'drawer', hidden: true, role: 'group', 'aria-label': '装備' },
@@ -94,6 +99,7 @@ export class Hud {
       ...Object.values(this.frames),
       this.top,
       this.park.root,
+      this.mini.root,
       h('div', { class: 'low' },
         h('div', { class: 'dash' }, h('div', { class: 'speed' }, this.speed, h('span', {}, 'km/h')), this.sign),
         h('div', { class: 'tires' }, this.tires, h('span', {}, h('small', {}, 'ハンドル'), this.steerText)),
@@ -121,7 +127,9 @@ export class Hud {
     return t === 'belt' || t === 'engine' || t === 'parking' || t === 'light' || t === 'wiper' || t === 'D';
   }
 
-  say(msg: string, seconds = 2.6) {
+  /** 短い知らせ。weak なら、ほかの知らせが出ているあいだは出さない */
+  say(msg: string, seconds = 2.6, weak = false) {
+    if (weak && this.toastT > 0 && this.toast.textContent !== msg) return;
     text(this.toast, msg);
     this.toast.classList.add('on');
     this.toastT = seconds;
@@ -177,6 +185,12 @@ export class Hud {
     text(this.caption.back, this.touch ? 'うしろを見る' : 'バックモニター');
   }
 
+  /** 次に曲がるところの案内 */
+  setNav(g: Guidance | null, touch: boolean) {
+    this.navi.set(g, touch);
+    for (const [k, side] of [['blinkL', -1], ['blinkR', 1]] as const) this.tool[k]!.classList.toggle('want', !!g && g.blink === side);
+  }
+
   /** 止まったときの、枠に対する位置。review: P に入れるとふりかえりが出る */
   setStall(r: StallResult | null, review = false) {
     this.stall.classList.toggle('on', !!r);
@@ -206,6 +220,7 @@ export class Hud {
     }
     this.root.classList.toggle('nomirror', this.frames.left.hidden === true);
     this.guideKey = '';
+    this.mini.measure();
   }
 
   update(dt: number, s: Session, limit: number | null) {
@@ -250,6 +265,100 @@ export class Hud {
         return i;
       }));
     }
+  }
+}
+
+const ARROW: Record<Turn | 'on', string> = { left: ICON.goLeft, right: ICON.goRight, slightLeft: ICON.goSlightLeft, slightRight: ICON.goSlightRight, back: ICON.goBack, goal: ICON.goal, on: ICON.goStraight };
+
+/** 案内標識の形をした、曲がるところの案内 */
+class NaviCard {
+  readonly root: HTMLElement;
+  private icon = h('div', { class: 'go-icon' });
+  private dist = h('b');
+  private what = h('span', { class: 'what' });
+  private note = h('div', { class: 'go-note', role: 'status' });
+  private drawn = '';
+
+  constructor() {
+    this.root = h('div', { class: 'navi' }, h('div', { class: 'go-main' }, this.icon, h('div', {}, this.dist, this.what)), this.note);
+  }
+
+  set(g: Guidance | null, touch: boolean) {
+    this.root.classList.toggle('on', !!g);
+    if (!g) return;
+    const { move } = g;
+    const far = move.turn !== 'goal' && g.d > 950;
+    const arrow = far || (move.turn === 'goal' && g.d > 200) || g.lost ? 'on' : move.turn;
+    text(this.dist, g.lost ? '道に戻ると案内します' : g.d < 15 && move.turn !== 'goal' ? 'ここを' : distance(g.d));
+    const where = g.lost ? `${g.place.name}まで、まっすぐ測って ${distance(g.d)}`
+      : move.turn === 'goal' ? `先が目的地（${g.place.name}）`
+        : `${g.d < 15 ? '' : '先を'}${turnWord(move.turn)}${move.at ? `（${move.at}）` : move.to ? `（${move.to}へ）` : ''}`;
+    text(this.what, where);
+    this.root.classList.toggle('lost', g.lost);
+    const side = sideOf(move.turn);
+    const key = `${arrow}${g.lane}${g.blink}${g.then}${touch}`;
+    if (key === this.drawn) return;
+    this.drawn = key;
+    this.icon.replaceChildren(svg(ARROW[arrow]));
+    const word = side < 0 ? '左' : '右';
+    this.note.replaceChildren(...(g.blink ? [h('span', { class: 'do' }, `${word}のウインカーを出す`, touch ? null : h('kbd', {}, side < 0 ? 'Q' : 'E'))]
+      : g.lane ? [h('span', { class: 'do' }, `${g.lane < 0 ? '左' : '右'}の車線へ移る`)]
+        : g.then ? [h('span', {}, `そのあと、すぐに${turnWord(g.then)}`)] : []));
+  }
+}
+
+/** 走りながら見る、小さい地図。押すと大きい地図を開く */
+export class MiniMap {
+  readonly root: HTMLButtonElement;
+  chart: Chart | null = null;
+  private canvas = h('canvas');
+  private g = this.canvas.getContext('2d')!;
+  private foot = h('span', { class: 'mini-foot' });
+  private size = [0, 0, 1];
+  private k = 1;
+
+  constructor(open: () => void) {
+    this.root = h('button', { class: 'mini', type: 'button', tabindex: -1, 'aria-label': '地図を開く', hidden: true }, this.canvas, h('span', { class: 'mini-icon' }, svg(ICON.map), h('span', {}, '地図')), h('kbd', {}, 'N'), this.foot);
+    this.root.addEventListener('pointerdown', (e) => e.preventDefault());
+    this.root.addEventListener('click', open);
+  }
+
+  /** small なら、地図は描かずにボタンだけにする */
+  show(on: boolean, small: boolean) {
+    this.root.hidden = !on;
+    this.root.classList.toggle('only-icon', small);
+    this.measure();
+  }
+
+  measure() {
+    const [w, hh] = [this.canvas.clientWidth, this.canvas.clientHeight];
+    const r = Math.min(2, devicePixelRatio || 1);
+    if (this.size[0] === w && this.size[1] === hh && this.size[2] === r) return;
+    this.size = [w, hh, r];
+    this.canvas.width = Math.round(w * r);
+    this.canvas.height = Math.round(hh * r);
+  }
+
+  /** 進む向きを上にした見え方。速いほど、曲がるところから遠いほど、広く見せる */
+  static view(w: number, hh: number, me: { x: number; z: number; yaw: number }, k: number, dark: boolean): View {
+    return { w, h: hh, x: me.x, z: me.z, ax: 0.5, ay: (Math.max(hh * 0.5, hh - 28) * 0.8) / hh, k, up: me.yaw, dark };
+  }
+
+  draw(m: Marks, kmh: number, g: Guidance | null, road: string, dark: boolean) {
+    const want = g && !g.lost && g.d < 130 ? 1.25 : 1.1 - Math.min(0.65, Math.abs(kmh) / 90);
+    this.k += (want - this.k) * 0.12;
+    text(this.foot, g && !g.lost ? `${this.size[0] < 135 ? '' : 'あと '}${distance(g.left)}　${minutes(g.time)}` : road);
+    const [w, hh, r] = this.size;
+    if (!this.chart || !w || !hh || !m.me) return;
+    this.g.setTransform(r, 0, 0, r, 0, 0);
+    this.chart.draw(this.g, MiniMap.view(w, hh, m.me, this.k * Math.min(1, w / 200), dark), m);
+  }
+
+  /** 車内の画面にも、同じ地図を出す */
+  copy(g: CanvasRenderingContext2D, w: number, hh: number, m: Marks) {
+    if (!this.chart || !m.me) return;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    this.chart.draw(g, MiniMap.view(w, hh, m.me, this.k * 1.5, true), m);
   }
 }
 

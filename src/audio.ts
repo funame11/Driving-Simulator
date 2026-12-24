@@ -196,6 +196,8 @@ export class Sound {
   click() { this.burst(1500, 0.05, 0.4, 1.5); }
   latch() { this.burst(900, 0.07, 0.6, 1.2); this.burst(2800, 0.04, 0.3, 2); }
   chime() { this.blip(880, 0.5, 0.1); this.blip(1320, 0.4, 0.05); }
+  /** ナビが話す前の合図 */
+  guide() { this.blip(784, 0.35, 0.05); this.blip(1047, 0.5, 0.05, 'sine', 0.12); }
   warn() { this.blip(620, 0.16, 0.13, 'triangle'); this.blip(620, 0.16, 0.13, 'triangle', 0.2); }
   reverse() { this.blip(1180, 0.26, 0.055); }
   bump(speed: number) { this.burst(150, 0.32, Math.min(1.6, 0.3 + speed * 0.28), 0.7); this.burst(900, 0.14, Math.min(0.8, speed * 0.16), 0.8); }

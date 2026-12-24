@@ -200,6 +200,8 @@ export interface RouteSource {
   /** 一覧の版。区画のファイルを、同じ版どうしで組み合わせるために使う */
   version?: string;
   index(): Promise<Uint8Array>;
+  /** 地図画面の下絵 */
+  map(): Promise<Uint8Array>;
   bin(i: number, j: number): Promise<Uint8Array>;
   photo(i: number, j: number): Promise<Texture | null>;
   walls(i: number, j: number): Promise<Uint8Array>;
@@ -243,6 +245,7 @@ export function webSource(): RouteSource {
   };
   const src: RouteSource = {
     index: () => bytes('index.bin'),
+    map: () => bytes(`map.bin?v=${src.version}`),
     bin: (i, j) => bytes(`${i}_${j}.bin?v=${src.version}`),
     photo: (i, j) => image(`${i}_${j}.webp?v=${src.version}`, false),
     walls: (i, j) => bytes(`${i}_${j}.wall.bin?v=${src.version}`),
