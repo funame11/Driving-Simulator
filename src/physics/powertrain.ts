@@ -147,9 +147,11 @@ export class Powertrain {
     if (this.engine === 'on') {
       const t = this.throttle ** 1.15 * this.tcs;
       const open = 1 - (1 - t) ** 1.5;
-      te = open * wide - (1 - open) * friction;
+      // 少しでも踏めば、エンジン自体の抵抗を打ち消すだけの力がすぐに出る
+      const drag = friction * clamp(1 - t / 0.05, 0, 1);
+      te = open * wide - drag;
       if (rpm < engine.idle + 250) {
-        const hold = friction * (1 - open) + (engine.idle - rpm) * 0.35;
+        const hold = drag + (engine.idle - rpm) * 0.35;
         te += clamp(hold, 0, wide * 0.8);
       }
       if (rpm > engine.redline + 300) te = -friction;
