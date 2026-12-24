@@ -6,7 +6,8 @@ import { gunzip, unpack } from './ginza-data';
 
 export type XZ = [number, number];
 
-export interface RouteNode { x: number; z: number; h: number; signal: boolean; end: boolean }
+/** c は、同じ信号でまとめて動く交差点の番号 */
+export interface RouteNode { x: number; z: number; h: number; signal: boolean; end: boolean; c: number; name?: string }
 
 /** 交差点から交差点までの道。点の並びは車道の中心 */
 export interface RouteEdge {
@@ -37,7 +38,15 @@ export interface RouteEdge {
   bridge: [number, number][];
   limit: number;
   big: boolean;
+  /** 車線の数。二方向の道では片側の、一方通行（a から b）では全部の数 */
+  n: number;
+  ow: number;
+  /** 中央分離帯をはさんで並ぶ交差点の、間をつなぐ短い道 */
+  inner: number;
 }
+
+/** 道の上を通る物。m 高速道路、r 線路、f 歩道橋、s 階段。h は上の面の高さ、f はわきの壁（1 左、2 右） */
+export interface Over { k: 'm' | 'r' | 'f' | 's'; w: number; x: number[]; z: number[]; h: number[]; f: number[]; p: [number, number, number, number, number][] }
 
 export interface RouteIndex {
   nodes: RouteNode[];
@@ -51,6 +60,9 @@ export interface RouteIndex {
   stops: [number, number, string, string][];
   /** 信号機の柱 [道の番号, 端, x, z, 横の距離] */
   signals: [number, number, number, number, number][];
+  over: Over[];
+  /** 出発する場所 [名前, 道の番号, 位置, b へ向かうなら 1] */
+  spawns: [string, number, number, number][];
   v: string;
 }
 

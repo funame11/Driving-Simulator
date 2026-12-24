@@ -25,6 +25,11 @@ export class SignalSystem {
     return t < GREEN ? 'g' : t < GREEN + YELLOW ? 'y' : 'r';
   }
 
+  /** 青が終わってから、交差点の中の車が抜けきるまでの間か（青のあいだも含む） */
+  clearing(group: number) {
+    return (this.time + this.offsets[group >> 1] + (group & 1 ? HALF : 0)) % (HALF * 2) < HALF + 1;
+  }
+
   /** 今の色が変わるまでの秒数 */
   remaining(group: number) {
     const t = (this.time + this.offsets[group >> 1] + (group & 1 ? HALF : 0)) % (HALF * 2);

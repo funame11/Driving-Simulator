@@ -39,7 +39,7 @@ def fill(h):
     return out
 def heights(E,nodes,R,CL,W,bridges):
     X0=TILES[0][0]*TILE-PAD;Z0=min(j for _,j in TILES)*TILE-PAD;X1=(max(i for i,_ in TILES)+1)*TILE+PAD;Z1=(max(j for _,j in TILES)+1)*TILE+PAD
-    X,Z=np.meshgrid(np.arange(X0,X1+1,STEP),np.arange(Z0,Z1+1,STEP));raw=Dem().at(X,Z);T=fill(raw);print('dem nan',np.isnan(raw).mean().round(3),T.min(),T.max(),T.shape)
+    X,Z=np.meshgrid(np.arange(X0,X1+1,STEP,np.float32),np.arange(Z0,Z1+1,STEP,np.float32));raw=np.float32(Dem().at(X.astype(float),Z.astype(float)));T=fill(raw);print('dem nan',np.isnan(raw).mean().round(3),T.min(),T.max(),T.shape)
     T=cv2.GaussianBlur(T,(0,0),1.1);k=1/STEP
     look=lambda P:cv2.remap(T,((P[:,0]-X0)*k).astype(np.float32)[None],((P[:,1]-Z0)*k).astype(np.float32)[None],cv2.INTER_LINEAR)[0]
     # 細い道は、道に沿ってならす
@@ -47,20 +47,35 @@ def heights(E,nodes,R,CL,W,bridges):
     # 幹線の勾配：標高に合わせながら、急な折れをなくす
     base=[];n=len(nodes)
     for e in E:base.append(n);n+=len(e['C'])
-    r,c,v,b=[],[],[],[];q=0
-    def eq(cs,vs,y,w):
-        nonlocal q
-        for i,x in zip(cs,vs):r.append(q);c.append(i);v.append(x*w)
-        b.append(y*w);q+=1
-    for e,o in zip(E,base):
-        h=look(e['C']);m=len(h);s=e['s']
-        for i in range(m):
-            on=any(p-5<s[i]<t+5 for p,t in e['bridge'])
-            if not on:eq([o+i],[1],h[i],1)
-            if 0<i<m-1:eq([o+i-1,o+i,o+i+1],[1,-2,1],0,5.0)
-        eq([o,e['a']],[1,-1],0,30);eq([o+m-1,e['b']],[1,-1],0,30)
-        eq([o,o+1],[1,-1],0,1.5);eq([o+m-1,o+m-2],[1,-1],0,1.5)
-    A=coo_matrix((v,(r,c)),(q,n)).tocsc();h=spsolve(A.T@A,A.T@np.array(b));g=[]
+    soft=np.ones(n)
+    def solve():
+        r,c,v,b=[],[],[],[];q=0
+        def eq(cs,vs,y,w):
+            nonlocal q
+            for i,x in zip(cs,vs):r.append(q);c.append(i);v.append(x*w)
+            b.append(y*w);q+=1
+        for e,o in zip(E,base):
+            h=look(e['C']);m=len(h);s=e['s']
+            for i in range(m):
+                on=any(p-5<s[i]<t+5 for p,t in e['bridge'])
+                if not on:eq([o+i],[1],h[i],soft[o+i])
+                if 0<i<m-1:eq([o+i-1,o+i,o+i+1],[1,-2,1],0,5.0)
+            eq([o,e['a']],[1,-1],0,30);eq([o+m-1,e['b']],[1,-1],0,30)
+            # 交差点の中は、ほぼ平らにする
+            for i in range(1,m-1):
+                if s[i]<13:eq([o+i,e['a']],[1,-1],0,2.5)
+                if s[-1]-s[i]<13:eq([o+i,e['b']],[1,-1],0,2.5)
+            eq([o,o+1],[1,-1],0,1.5);eq([o+m-1,o+m-2],[1,-1],0,1.5)
+        A=coo_matrix((v,(r,c)),(q,n)).tocsc();h=spsolve(A.T@A,A.T@np.array(b))
+        return h
+    for turn in range(6):
+        h=solve();over=0
+        # 勾配がきつすぎるところは、まわりの標高に合わせる力を弱めて、なだらかにする
+        for e,o in zip(E,base):
+            m=len(e['C']);s_=e['s'];bad=np.where(np.abs(np.diff(h[o:o+m])/np.diff(s_))>.088)[0];over+=len(bad)
+            for i in bad:soft[o:o+m][np.abs(s_-s_[i])<36]*=.45
+        if not over:break
+    print('steep',turn,over);g=[]
     for e,o in zip(E,base):e['h']=h[o:o+len(e['C'])];g.append(np.abs(np.diff(e['h'])/np.diff(e['s'])).max())
     for i,N in enumerate(nodes):N['h']=h[i]
     print('grade max',np.round(np.max(g)*100,1),'%')
@@ -94,11 +109,18 @@ def heights(E,nodes,R,CL,W,bridges):
     def strips(bridge):
         for e in E:
             s=e['s'];on=np.array([any(p<(s[i]+s[i+1])/2<t for p,t in e['bridge']) for i in range(len(s)-1)])
-            yield e['C']-e['n']*0,e['h'],np.maximum(e['W'].sum(1)/2+np.abs(e['off'])*.3,3),6.0,(on if not bridge else np.zeros(len(on),bool))
+            yield e['C']-e['n']*0,e['h'],np.maximum(np.maximum(e['W'].sum(1)/2+np.abs(e['off'])*.3,3),e['car']/2+1),6.0,(on if not bridge else np.zeros(len(on),bool))
     small=[]
     for P,w in bridges:
         L=LineString(P);c=np.array([L.interpolate(d).coords[0] for d in np.linspace(0,L.length,max(2,int(L.length/4)+1))]);u=c[1]-c[0];u/=np.hypot(*u);v=c[-1]-c[-2];v/=np.hypot(*v)
         ends=np.array([c[0]-u*6,c[-1]+v*6]);t=cv2.remap(T.astype(np.float32),((ends[:,0]-X0)*k).astype(np.float32)[None],((ends[:,1]-Z0)*k).astype(np.float32)[None],cv2.INTER_LINEAR)[0]
         c=np.r_[[ends[0]],c,[ends[1]]];small.append((c,np.linspace(t[0],t[1],len(c)),np.full(len(c),w/2),2.0,np.zeros(len(c)-1,bool)))
-    H=burn(G,list(strips(True))+small);G=burn(G,list(strips(False)))
+    H=burn(G,list(strips(True))+small)
+    # 水路の上に少しだけ出た車道は、まわりの車道の高さにそろえる
+    wet=np.zeros(T.shape,np.uint8)
+    for P in W:rings(wet,P,X0,Z0,k,1)
+    wet=cv2.dilate(wet,np.ones((3,3),np.uint8))
+    for e in E:rings(wet,LineString(e['C']).buffer(float(e['car'].max())/2+.8),X0,Z0,k,0)      # 幹線の高さは決まっているので、そのまま
+    ok=((M>0)&(wet==0)).astype(np.float32);a=cv2.GaussianBlur(H*ok,(0,0),2.2)/np.maximum(cv2.GaussianBlur(ok,(0,0),2.2),1e-4);low=(M>0)&(wet>0)&(H<a-.12)&(cv2.GaussianBlur(ok,(0,0),2.2)>.02);H[low]=a[low];print('raise',int(low.sum()))
+    G=burn(G,list(strips(False)))
     return dict(X0=X0,Z0=Z0,H=H,G=G,wl=wl)

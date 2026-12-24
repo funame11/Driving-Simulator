@@ -1,18 +1,21 @@
 # 綾瀬から七光台へ向かう道のデータの作り直し
 
-`public/route` の中身を、公開されている地図から作る道具です。ゲームを動かすだけなら、いりません。いま入っているのは、七光台駅から野田橋の松伏側までの約 5 km です。
+`public/route` の中身を、公開されている地図から作る道具です。ゲームを動かすだけなら、いりません。いま入っているのは、綾瀬駅から七光台駅までの全線、約 27 km です。
 
-必要なもの：Python 3（`numpy scipy shapely opencv-python-headless mapbox_earcut mapbox_vector_tile`）、空き容量 500 MB ほど。途中のファイルは、リポジトリの直下の `.route/` に置かれます。
+必要なもの：Python 3（`numpy scipy shapely opencv-python-headless mapbox_earcut mapbox_vector_tile DracoPy`）と、`npm ci` を済ませた Node.js、空き容量 1.5 GB ほど。途中のファイルは、リポジトリの直下の `.route/` に置かれます。
 
 ```sh
 cd tools/route
 python3 fetch.py                      # 道順を決めて、地図・標高・航空写真を集める
+python3 plateau.py                    # 建物の実際の高さ・階数・用途を集める（約530 MB）
 python3 roads.py                      # 地図の升目に分かれた道路・水面・建物の形をつなぐ
-python3 build.py ../../public/route   # 区画に分けて書き出す（約30秒）
+python3 build.py ../../public/route   # 区画に分けて書き出す（約6分。`--fill` で建物から、`--tiles` で書き出しだけをやり直す）
 ```
 
 - `area.py` 作る範囲（256 m 四方の区画の一覧）
 - `graph.py` `net.py` 幹線の交差点、車線、停止線、歩道の形
+- `lanes.mjs` `lanes.ts` ゲームと同じ計算で車線の線を出す。`build.py` は、その通り道を必ず車道にする
+- `over.py` 頭上の高速道路・線路・歩道橋の高さと、柱の位置を決める
 - `height.py` 標高から、道の勾配・土手・橋・川底の高さを決める
 - `build.py` 建物、木、塀、駐車場、地面の写真をまとめ、区画ごとに書き出す
 

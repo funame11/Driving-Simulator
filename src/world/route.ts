@@ -6,6 +6,7 @@ import type { P3 } from './builder';
 import { getQuality, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
+import { overSides } from './route-over';
 import { profile, routeLanes } from './route-roads';
 import { buildTile, routeSignals, type Mouth, type Plan, type TileParts } from './route-tile';
 import type { World } from './types';
@@ -23,8 +24,8 @@ interface Slot {
   gone: boolean;
 }
 
-/** いちばん低い川底よりも下 [m] */
-const FLOOR = 0;
+/** 遠くの土地を敷く、道の高さからの深さ。川底よりも下 [m] */
+const BELOW = 9;
 
 const key = (i: number, j: number) => `${i},${j}`;
 
@@ -88,8 +89,19 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     mouths.set(e, list);
   }
   const water = m.own(mat({ color: 0x35463f, rough: 0.07, metal: 0.1, env: 1.1 }));
+  const over = ix.over.map((o) => ({ o, n: overSides(o) }));
+  const roofs = new Map<string, [number, number, number][]>();
+  for (const o of ix.over) o.x.forEach((x, i) => {
+    const q = key(Math.floor(x / C), Math.floor(o.z[i] / C));
+    roofs.set(q, [...(roofs.get(q) ?? []), [x, o.z[i], o.w / 2 + 4]]);
+  });
+  const covered = (x: number, z: number) => {
+    const [u, v] = [Math.floor(x / C), Math.floor(z / C)];
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [a, b, r] of roofs.get(key(u + i, v + j)) ?? []) if (Math.hypot(a - x, b - z) < r) return true;
+    return false;
+  };
   const plan: Plan = {
-    ix, m, water, approaches, mouths, height, base, lanes: net.lanes,
+    over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
     nearMain: (x, z) => Math.min(200, nearest(x, z, 3).d),
     has: (i, j) => exists.has(key(i, j)),
   };
@@ -103,6 +115,8 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   // 作っていない遠くの土地。白く抜けて見えないように、低いところに敷いておく
   const plain = new Mesh(new CircleGeometry(900, 40).rotateX(-Math.PI / 2), m.own(mat({ color: 0x66704f, rough: 1, env: 0.3 })));
   root.add(plain);
+  let floor = 0;
+  const seen = { x: Infinity, z: 0 };
 
   const lamps: P3[] = [];
   let lampsChanged = false;
@@ -174,7 +188,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const all = <T,>(f: (p: TileParts) => T) => [...slots.values()].flatMap((s) => (s.grid ? [f(s.parts!)] : []));
   let sinceLamps = 0;
   const world: World = {
-    id: 'route', name: '野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
+    id: 'route', name: '綾瀬〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
     ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
     grid: {
       near(x, z, r, out) {
@@ -197,7 +211,11 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       return done(x, z, 24);
     },
     detail(eye: Vector3) {
-      plain.position.set(eye.x, FLOOR, eye.z);
+      const y = guess(eye.x, eye.z) - BELOW;
+      // ふだんは少しずつ動かし、遠くへ移ったときは一度に合わせる
+      floor = Math.hypot(eye.x - seen.x, eye.z - seen.z) > 40 ? y : Math.min(floor + (y - floor) * 0.02, y + BELOW / 2);
+      [seen.x, seen.z] = [eye.x, eye.z];
+      plain.position.set(eye.x, floor, eye.z);
       field.update(eye, all<Tree[]>((p) => p.trees), all<Parked[]>((p) => p.cars));
     },
     update(dt) {
@@ -213,13 +231,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       for (const s of [...slots.values()]) drop(s);
       field.dispose();
     },
-    spawns: ([
-      ['七光台駅の前', 0, 24, 1],
-      ['清水公園の近くの橋', 6, 180, 1],
-      ['つつみ野の交差点の手前', 19, 60, 1],
-      ['野田橋の手前', 30, 40, 1],
-      ['野田橋の松伏側', 34, 150, 0],
-    ] as const).map(([name, ei, s, end]) => {
+    spawns: ix.spawns.map(([name, ei, s, end]) => {
       const e = ix.edges[ei];
       const q = along(e, s);
       const w = profile(e, s, q.car);

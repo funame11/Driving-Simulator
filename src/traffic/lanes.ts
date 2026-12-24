@@ -28,6 +28,8 @@ export interface Lane {
   signal: number;
   /** 終わりで一時停止するか */
   stop: boolean;
+  /** 広い交差点の中ほどの短い道。信号が変わったあとも、少しのあいだは通り抜けてよい */
+  clear: boolean;
   conflicts: Conflict[];
   /** 優先度。数字が大きいほうが先に進める */
   rank: number;
@@ -44,7 +46,7 @@ export class LaneNet {
   readonly lanes: Lane[] = [];
   private grid = new Map<number, [number, number][]>();
 
-  add(pts: [number, number][], limit: number, o: Partial<Pick<Lane, 'signal' | 'stop' | 'junction' | 'turn' | 'rank'>> = {}): Lane {
+  add(pts: [number, number][], limit: number, o: Partial<Pick<Lane, 'signal' | 'stop' | 'junction' | 'turn' | 'rank' | 'clear'>> = {}): Lane {
     // 細かく等間隔に取り直す
     const x: number[] = [];
     const z: number[] = [];
@@ -79,7 +81,7 @@ export class LaneNet {
     });
     const lane: Lane = {
       id: this.lanes.length, x, z, s, len, limit, cap, next: [], prev: [], conflicts: [],
-      junction: o.junction ?? -1, turn: o.turn ?? 0, signal: o.signal ?? -1, stop: o.stop ?? false, rank: o.rank ?? 3,
+      junction: o.junction ?? -1, turn: o.turn ?? 0, signal: o.signal ?? -1, stop: o.stop ?? false, clear: o.clear ?? false, rank: o.rank ?? 3,
     };
     this.lanes.push(lane);
     return lane;
@@ -168,6 +170,19 @@ export class LaneNet {
       if (c) c.push([l.id, i]);
       else this.grid.set(k, [[l.id, i]]);
     }
+  }
+
+  /** どれかの車線から r [m]（7 まで）より近いか */
+  close(x: number, z: number, r: number) {
+    const [i0, j0] = [Math.floor(x / 8), Math.floor(z / 8)];
+    for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) for (const [id, n] of this.grid.get(i * 100003 + j) ?? []) {
+      const l = this.lanes[id];
+      const a = Math.min(n, l.x.length - 2);
+      const [ux, uz] = [l.x[a + 1] - l.x[a], l.z[a + 1] - l.z[a]];
+      const t = Math.max(0, Math.min(1, ((x - l.x[a]) * ux + (z - l.z[a]) * uz) / (ux * ux + uz * uz)));
+      if (Math.hypot(l.x[a] + ux * t - x, l.z[a] + uz * t - z) < r) return true;
+    }
+    return false;
   }
 
   /** 位置と向きに合う、最も近い車線 */
