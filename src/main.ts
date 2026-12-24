@@ -7,7 +7,7 @@ import { LESSONS, lessonAt } from './lessons';
 import { AutoQuality, guessQuality } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
-import { DEFAULTS, escapeGinza, loadSettings, markGinza, saveSettings } from './settings';
+import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
 import { h } from './ui/dom';
 import { Hud, type Step } from './ui/hud';
 import type { Change } from './ui/form';
@@ -78,22 +78,40 @@ function begin() {
     return queue;
   }
 
-  /** 場所を作る。銀座を読み込めなかったら、教習所に切り替える */
+  /** 場所を作る。街のデータを読み込めなかったら、教習所に切り替える */
   async function world(keep = false) {
-    if (s.place === 'ginza') markGinza('try');
+    if (heavy(s.place)) markGinza('try');
     try {
       await session.loadWorld(s, keep);
     } catch (e) {
-      if (s.place !== 'ginza') throw e;
-      console.error(e);
-      s.place = DEFAULTS.place;
-      s.spawn = 0;
-      saveSettings(s);
-      await session.loadWorld(s);
-      cold();
-      go('start');
-      menu.notice('この端末では銀座を読み込めませんでした。教習所に切り替えました。');
+      await fallback(e);
     }
+  }
+
+  async function fallback(e: unknown) {
+    const { place } = s;
+    if (!heavy(place)) throw e;
+    console.error(e);
+    s.place = DEFAULTS.place;
+    s.spawn = 0;
+    saveSettings(s);
+    await session.loadWorld(s);
+    cold();
+    go('start');
+    menu.notice(place === 'route' ? '野田の街のデータを取り寄せられませんでした。通信できる場所で、もう一度選んでください。' : 'この端末では銀座を読み込めませんでした。教習所に切り替えました。');
+  }
+
+  /** 出発位置へ移る。走りながら読み込む場所では、そのまわりの街がそろうのを待ってから移る */
+  function atSpawn(move: () => void) {
+    if (!session.world.load) return move();
+    void busy(async () => {
+      try {
+        await session.prepare(s);
+        move();
+      } catch (e) {
+        await fallback(e);
+      }
+    });
   }
 
   function cold() {
@@ -124,7 +142,7 @@ function begin() {
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
       void busy(() => { session.setQuality(quality.level); return world(true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
-    else if (kind === 'spawn') { session.loadCar(s); cold(); layout(); }
+    else if (kind === 'spawn') atSpawn(() => { session.loadCar(s); cold(); layout(); });
     else if (kind === 'mood') session.loadMood(s);
     else if (kind === 'traffic') session.loadTraffic(s);
     else if (kind === 'mirror') session.applyMirrors(s);
@@ -185,15 +203,19 @@ function begin() {
   }
 
   function restart() {
-    session.loadCar(s);
-    start();
+    atSpawn(() => {
+      session.loadCar(s);
+      start();
+    });
   }
 
   /** いまの運転を終えて、練習をえらぶ画面へ */
   function lessons() {
-    session.loadCar(s);
-    cold();
-    go('start');
+    atSpawn(() => {
+      session.loadCar(s);
+      cold();
+      go('start');
+    });
   }
 
   function nextLesson() {
@@ -228,7 +250,8 @@ function begin() {
   }
 
   /** 運転を続けたまま、出発位置に戻る */
-  function backToStart() {
+  const backToStart = () => atSpawn(respawn);
+  function respawn() {
     session.respawn(s);
     const p = session.vehicle.power;
     p.selectGear('P');
@@ -343,9 +366,9 @@ function begin() {
   addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') controls.device = 'touch'; }, true);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) pause();
-    if (s.place === 'ginza') markGinza(document.hidden ? 'ok' : 'try');
+    if (heavy(s.place)) markGinza(document.hidden ? 'ok' : 'try');
   });
-  addEventListener('pagehide', () => { if (s.place === 'ginza') markGinza('ok'); });
+  addEventListener('pagehide', () => { if (heavy(s.place)) markGinza('ok'); });
   // 写真は GPU へ送ったあと手放しているので、描画の仕組みが作り直されたら場所ごと読み直す
   canvas.addEventListener('webglcontextrestored', () => void busy(() => world(true)));
 
@@ -540,6 +563,7 @@ function begin() {
     }, `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`);
     if (stage === 'result' && shownAt) result.place(shownAt, v.spec.length, (x, z) => session.project(x, z));
     if (!running) return;
+    if (session.waiting) hud.say('この先の街を読み込んでいます', 0.5);
     sound.update(v, { horn: controls.honking, rain: session.env.wet, inside: view === 'cockpit' });
     if ((controls.device === 'touch') !== touch) layout();
     watch(dt);

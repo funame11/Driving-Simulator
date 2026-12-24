@@ -3,8 +3,8 @@ import { SRGBColorSpace, Texture, type WebGLRenderer } from 'three';
 // 国土交通省 PLATEAU（中央区 2025年度）から tools/ginza で作ったデータ。ビルドすると HTML の中に埋め込まれる。
 const files = import.meta.glob('../assets/ginza/*', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
 
-type Arr = Uint8Array | Uint16Array | Int16Array | Uint32Array;
-const KIND = { u1: Uint8Array, u2: Uint16Array, i2: Int16Array, u4: Uint32Array } as const;
+type Arr = Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array;
+const KIND = { u1: Uint8Array, i1: Int8Array, u2: Uint16Array, i2: Int16Array, u4: Uint32Array } as const;
 
 export interface GinzaData {
   /** 遠くの建物を見せる写真。GPU へ送り終えたもの */
@@ -14,18 +14,25 @@ export interface GinzaData {
   get(name: string): Arr;
 }
 
-export async function parseGinza(gz: Uint8Array, pages: Texture[] = []): Promise<GinzaData> {
-  const raw = await new Response(new Blob([gz as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+export const gunzip = (gz: Uint8Array) => new Response(new Blob([gz as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+
+/** 見出し（JSON）と、数の並びをまとめたファイルを開く */
+export async function unpack<H>(gz: Uint8Array) {
+  const raw = await gunzip(gz);
   const n = new DataView(raw).getUint32(0, true);
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, n))) as { unit: number; arrays: Record<string, [keyof typeof KIND, number, number]> };
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, n))) as H & { unit: number; arrays: Record<string, [keyof typeof KIND, number, number]> };
   return {
-    pages,
-    unit: head.unit,
-    get(name) {
+    head,
+    get(name: string): Arr {
       const [kind, at, len] = head.arrays[name];
       return new KIND[kind](raw, 4 + n + at, len);
     },
   };
+}
+
+export async function parseGinza(gz: Uint8Array, pages: Texture[] = []): Promise<GinzaData> {
+  const { head, get } = await unpack(gz);
+  return { pages, unit: head.unit, get };
 }
 
 const bytes = (url: string) => Uint8Array.from(atob(url.replace(/^[^,]*,/, '')), (c) => c.charCodeAt(0));

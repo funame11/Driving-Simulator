@@ -8,6 +8,10 @@ export interface BuildingOptions {
   shop?: [string, string, string];
   /** 遠くにあるので、細かい部品を省く */
   plain?: boolean;
+  /** 屋根の色（空から見た写真の色） */
+  roof?: number;
+  /** 1階も住まいにする */
+  home?: boolean;
 }
 
 /** 建物の1つの面。u は外から見て右向き、v は高さ、out は壁からの出っぱり */
@@ -33,14 +37,14 @@ export class Face {
   }
 }
 
-const pick = <T>(r: () => number, a: readonly T[]) => a[(r() * a.length) | 0];
+export const pick = <T>(r: () => number, a: readonly T[]) => a[(r() * a.length) | 0];
 export const dim = (c: number, k: number) => {
   const f = (s: number) => Math.min(255, Math.round(((c >> s) & 255) * k)) << s;
   return f(16) | f(8) | f(0);
 };
 
 /** 窓と扉の絵（横4 × 縦2）。0 引き違い窓 1 カーテンの開いた窓 2 型ガラスの小窓 3 シャッター / 4・5 掃き出し窓 6 玄関（共同住宅） 7 玄関（戸建て） */
-function openings(k: Kit) {
+export function openings(k: Kit) {
   return k.m.painted('openings', 1024, 512, (g, pass) => {
     const r = rng(5);
     const C = pass === 'color';
@@ -118,7 +122,7 @@ function openings(k: Kit) {
     });
   });
 }
-const OPEN = (i: number): [number, number, number, number] => {
+export const OPEN = (i: number): [number, number, number, number] => {
   const x = (i % 4) / 4;
   const y = i < 4 ? 0.5 : 0;
   const e = 0.002;
@@ -202,7 +206,7 @@ function tiles(k: Kit) {
 }
 
 /** 横に溝の入った外壁。1 = 3m */
-function siding(k: Kit) {
+export function siding(k: Kit) {
   return k.m.painted('siding', 512, 512, (g, pass) => {
     const r = rng(9);
     if (pass === 'light') return;
@@ -227,7 +231,7 @@ export function building(k: Kit, x: number, z: number, w: number, d: number, flo
   return mansion(k, x, z, w, d, floors, rot, r, o);
 }
 
-function faces(k: Kit, x: number, y: number, z: number, w: number, d: number, rot: number) {
+export function faces(k: Kit, x: number, y: number, z: number, w: number, d: number, rot: number) {
   const f = (a: number, b: number) => new Face(k, x, y, z, rot + a, b);
   return { front: f(0, d / 2), right: f(Math.PI / 2, w / 2), back: f(Math.PI, d / 2), left: f(-Math.PI / 2, w / 2) };
 }
@@ -251,7 +255,7 @@ function shopFloor(k: Kit, f: Face, w: number, h: number, r: () => number, shop?
 }
 
 /** ベランダの並ぶ集合住宅 */
-function mansion(k: Kit, x: number, z: number, w: number, d: number, floors: number, rot: number, r: () => number, o: BuildingOptions) {
+export function mansion(k: Kit, x: number, z: number, w: number, d: number, floors: number, rot: number, r: () => number, o: BuildingOptions) {
   const y = k.h(x, z);
   const fine = getQuality() !== 'low' && !o.plain;
   const FH = 3;
@@ -277,12 +281,12 @@ function mansion(k: Kit, x: number, z: number, w: number, d: number, floors: num
   const panel = glassy ? pick(r, [0x9fb4b6, 0xb9c4c0, 0x7f8f92]) : r() < 0.5 ? tone : sub;
   for (let i = 0; i < floors; i++) {
     const v = i * FH + (i ? 0.12 : 0.05);
-    if (i === 0) {
+    if (i === 0 && !o.home) {
       shopFloor(k, f.front, w, FH, r, o.shop);
       continue;
     }
     // 床と手すり
-    f.front.box(k.m.solid, 0, i * FH - 0.08, w, 0.2, depth, dim(sub, 0.95));
+    if (i) f.front.box(k.m.solid, 0, i * FH - 0.08, w, 0.2, depth, dim(sub, 0.95));
     f.front.box(glassy ? k.m.glass : wall, 0, v + 0.06, w - 0.04, 0.98, 0.07, glassy ? 0xffffff : panel, depth - 0.09);
     f.front.box(k.m.metal, 0, v + 1.05, w, 0.05, 0.09, 0xb7babb, depth - 0.1, false);
     for (let u = 0; u < units; u++) {
@@ -378,7 +382,7 @@ export const TENANTS: [string, string, string][] = [
 ];
 const BOARDS: [string, string, string][] = [['みどり不動産', '#1f7a4a', '#fff'], ['さくら保険', '#f6e3e8', '#b03a5b'], ['ひまわり学園', '#f7c52c', '#2a2a2a'], ['あおぞら銀座店', '#1d62b0', '#fff']];
 
-function acUnit(k: Kit, f: Face, u: number, v: number, out: number) {
+export function acUnit(k: Kit, f: Face, u: number, v: number, out: number) {
   f.box(k.m.metal, u, v, 0.78, 0.56, 0.28, 0xdedfda, out);
   const m = k.m.sign('acfan', 128, 96, (g) => {
     g.fillStyle = '#dcddd8'; g.fillRect(0, 0, 128, 96);
@@ -389,7 +393,7 @@ function acUnit(k: Kit, f: Face, u: number, v: number, out: number) {
   f.quad(m, u, v + 0.02, 0.74, 0.52, out + 0.285, [0, 0, 1, 1]);
 }
 
-function roofTop(k: Kit, x: number, y: number, z: number, w: number, d: number, rot: number, color: number, tall: boolean, r: () => number, fine: boolean) {
+export function roofTop(k: Kit, x: number, y: number, z: number, w: number, d: number, rot: number, color: number, tall: boolean, r: () => number, fine: boolean) {
   const S = k.m.concrete;
   const f = faces(k, x, y, z, w, d, rot);
   k.b.poly(S, [f.front.at(-w / 2, -0.35, 0), f.front.at(w / 2, -0.35, 0), f.back.at(-w / 2, -0.35, 0), f.back.at(w / 2, -0.35, 0)], { color: 0x8d8f8c, cast: true });
@@ -414,7 +418,7 @@ function roofTop(k: Kit, x: number, y: number, z: number, w: number, d: number, 
 }
 
 /** 二階建ての一戸建て */
-function house(k: Kit, x: number, z: number, w: number, d: number, rot: number, r: () => number, o: BuildingOptions) {
+export function house(k: Kit, x: number, z: number, w: number, d: number, rot: number, r: () => number, o: BuildingOptions) {
   const y = k.h(x, z);
   const fine = getQuality() !== 'low' && !o.plain;
   const old = r() < 0.4;
@@ -442,7 +446,7 @@ function house(k: Kit, x: number, z: number, w: number, d: number, rot: number, 
   const hw = bw / 2 + e;
   const hd = bd / 2 + e;
   const slope = old ? 0.46 : 0.36;
-  const roofC = old ? pick(r, [0x9a9ea3, 0x8b8f96, 0xa66a50]) : pick(r, [0x55585c, 0x6b5a50, 0x4a4f58, 0x6f7072]);
+  const roofC = o.roof ?? (old ? pick(r, [0x9a9ea3, 0x8b8f96, 0xa66a50]) : pick(r, [0x55585c, 0x6b5a50, 0x4a4f58, 0x6f7072]));
   const c = Math.cos(rot);
   const s = Math.sin(rot);
   const at = (lx: number, ly: number, lz: number): P3 => [cx + lx * c + lz * s, y + H + ly, cz - lx * s + lz * c];

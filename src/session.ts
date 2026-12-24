@@ -14,6 +14,8 @@ import { Environment } from './world/env';
 import { buildGinza } from './world/ginza';
 import { loadGinza, type GinzaData } from './world/ginza-data';
 import { HAND, Materials, setMaterialQuality, type Quality } from './world/materials';
+import { webSource } from './world/route-data';
+import { buildRoute } from './world/route';
 import { buildParking } from './world/parking';
 import { buildSchool } from './world/school';
 import { buildSuburb } from './world/suburb';
@@ -23,7 +25,7 @@ import type { Stall, World } from './world/types';
 export type CameraMode = 'cockpit' | 'chase' | 'top' | 'menu' | 'result';
 /** 銀座だけは、先に街のデータを読み込んでおく */
 let ginza: GinzaData | null = null;
-const BUILD: Record<string, (m: Materials) => World> = { school: buildSchool, parking: buildParking, city: buildCity, suburb: buildSuburb, ginza: (m) => buildGinza(m, ginza!) };
+const BUILD: Record<string, (m: Materials) => World | Promise<World>> = { school: buildSchool, parking: buildParking, city: buildCity, suburb: buildSuburb, ginza: (m) => buildGinza(m, ginza!), route: (m) => buildRoute(m, webSource()) };
 const OTHER_CAR = '他の車';
 const PARKED = '停車中の車';
 
@@ -73,7 +75,9 @@ export class Session {
   private traffic: TrafficSim | null = null;
   private trafficView: TrafficView | null = null;
   private mirrors!: Mirrors;
-  private grid!: ColliderGrid;
+  private grid!: Pick<ColliderGrid, 'near'>;
+  /** まわりの街を取り寄せているので、車を止めて待っている */
+  waiting = false;
   private near: Collider[] = [];
   private quality: Quality = 'mid';
   private look = { yaw: 0, pitch: 0, lean: 0 };
@@ -130,6 +134,7 @@ export class Session {
     this.disposeCar();
     this.disposeTraffic();
     if (this.world) {
+      this.world.dispose?.();
       this.scene.remove(this.world.root);
       this.world.root.traverse((o: Object3D) => (o as Mesh).geometry?.dispose());
       this.mats?.dispose();
@@ -137,18 +142,28 @@ export class Session {
     // 前の場所を片付けてから読み込み、2つぶんのメモリーを同時に使わないようにする
     if (place === 'ginza') ginza = await loadGinza(this.renderer, HAND || this.quality === 'low');
     this.mats = new Materials();
-    this.world = BUILD[place](this.mats);
+    this.world = await BUILD[place](this.mats);
     this.scene.add(this.world.root);
-    this.grid = new ColliderGrid(this.world.colliders);
+    this.grid = this.world.grid ?? new ColliderGrid(this.world.colliders);
     this.free = this.world.stalls.filter((p) => !this.world.colliders.some((c) => c.label === PARKED && Math.hypot(c.x - p.x, c.z - p.z) < 1.5));
     this.target = null;
-    this.env.setLamps(this.world.lamps, (x, z) => this.world.ground.height(x, z) - 0.1);
+    this.waiting = false;
+    const lamps = () => this.env.setLamps(this.world.lamps, (x, z) => this.world.ground.height(x, z) - 0.1);
+    this.world.onLamps = lamps;
+    lamps();
+    await this.prepare(s, keep);
     this.loadMood(s);
     this.loadCar(s, keep);
   }
 
+  /** 走りながら読み込む場所で、出発位置（keep なら今の位置）のまわりがそろうのを待つ */
+  async prepare(s: Settings, keep = false) {
+    const p = keep && this.vehicle ? this.vehicle.origin(new Vector3()) : this.world.spawns[s.spawn] ?? this.world.spawns[0];
+    await this.world.load?.(p.x, p.z);
+  }
+
   loadMood(s: Settings) {
-    this.env.apply(s.time, s.weather, this.viewFar, this.quality !== 'low', s.place === 'suburb' ? 'hills' : 'town');
+    this.env.apply(s.time, s.weather, this.viewFar, this.quality !== 'low', s.place === 'suburb' ? 'hills' : s.place === 'route' ? 'plain' : 'town');
     this.mats!.setMood(this.env.night, this.env.wet);
     this.renderer.toneMappingExposure = this.env.exposure;
     this.camera.far = this.viewFar;
@@ -196,7 +211,7 @@ export class Session {
     const w = this.world;
     if (!w.lanes || !w.traffic || !s.traffic) return;
     const n = this.quality === 'low' ? Math.ceil(w.traffic * 0.7) : w.traffic;
-    this.traffic = new TrafficSim(w.lanes, w.signals, n, this.vehicle.origin(new Vector3()), w.id === 'suburb' || w.id === 'city' || w.id === 'ginza' ? undefined : [0, 1, 2, 3]);
+    this.traffic = new TrafficSim(w.lanes, w.signals, n, this.vehicle.origin(new Vector3()), w.id === 'suburb' || w.id === 'city' || w.id === 'ginza' || w.id === 'route' ? undefined : [0, 1, 2, 3], w.roam);
     this.trafficView = new TrafficView(this.traffic, w.ground, this.quality === 'high');
     this.scene.add(this.trafficView.group);
   }
@@ -245,6 +260,8 @@ export class Session {
     }
 
     v.origin(this.at);
+    this.waiting = w.follow ? !w.follow(this.at.x, this.at.z) : false;
+    if (this.waiting) running = false;
     if (running) {
       const reach = v.spec.length / 2 + 2.5;
       this.grid.near(this.at.x, this.at.z, reach, this.near);

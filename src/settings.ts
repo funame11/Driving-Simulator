@@ -43,7 +43,10 @@ export function loadSettings(): Settings {
 
 const TRIAL = 'driving-simulator:ginza';
 
-/** 銀座はメモリーを多く使う。開いている間は 'try'、ふつうに閉じたら 'ok' と書いておき、落ちたかどうかを次に開いたときに見分ける */
+/** 実在の街。メモリーを多く使う */
+export const heavy = (place: string) => place === 'ginza' || place === 'route';
+
+/** 実在の街はメモリーを多く使う。開いている間は 'try'、ふつうに閉じたら 'ok' と書いておき、落ちたかどうかを次に開いたときに見分ける */
 export function markGinza(v: 'try' | 'ok') {
   try {
     localStorage.setItem(TRIAL, v);
@@ -52,21 +55,22 @@ export function markGinza(v: 'try' | 'ok') {
   }
 }
 
-/** 前回銀座で落ちていたら、別の場所から始める。くり返し落ちて開けなくなるのを防ぐ。戻り値は画面に出すお知らせ */
+/** 前回、実在の街で落ちていたら、別の場所から始める。くり返し落ちて開けなくなるのを防ぐ。戻り値は画面に出すお知らせ */
 export function escapeGinza(s: Settings): string | null {
-  if (s.place !== 'ginza') return null;
+  if (!heavy(s.place)) return null;
   let was: string | null = null;
   try {
     was = localStorage.getItem(TRIAL);
   } catch {
     return null;
   }
-  if (was === 'ok') return null;
+  if (was === 'ok' || (!was && s.place !== 'ginza')) return null;
+  const name = s.place === 'ginza' ? '銀座' : '野田';
   s.place = DEFAULTS.place;
   s.spawn = 0;
   if (was === 'try') s.quality = 'low';
   saveSettings(s);
-  return was === 'try' ? '前回、銀座を開いている間にページが止まったようです。画質を「軽い」にして、教習所から始めます。' : '銀座を軽くしました。念のため、教習所から始めます。';
+  return was === 'try' ? `前回、${name}を開いている間にページが止まったようです。画質を「軽い」にして、教習所から始めます。` : '銀座を軽くしました。念のため、教習所から始めます。';
 }
 
 export function saveSettings(s: Settings) {

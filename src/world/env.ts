@@ -84,7 +84,7 @@ export class Environment {
     this.drops = q === 'low' ? 600 : 1400;
   }
 
-  apply(time: TimeOfDay, weather: Weather, far: number, useEnvMap: boolean, skyline: 'hills' | 'town' = 'town') {
+  apply(time: TimeOfDay, weather: Weather, far: number, useEnvMap: boolean, skyline: 'hills' | 'town' | 'plain' = 'town') {
     const m = { ...MOODS[time], ...(weather === 'rain' ? RAIN[time] : null) };
     this.night = time === 'night' ? 1 : time === 'evening' ? 0.45 : 0;
     this.wet = weather === 'rain';
@@ -270,7 +270,7 @@ export function additive(m: Mesh, opacity: number) {
 }
 
 /** 地平線に見える山なみ・街並みの影絵。near は映り込み用の近くの建物 */
-function skylineShape(kind: 'hills' | 'town' | 'near', haze: Color, night: number, wet: boolean): BufferGeometry {
+function skylineShape(kind: 'hills' | 'town' | 'plain' | 'near', haze: Color, night: number, wet: boolean): BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   const r = rng(kind === 'hills' ? 12 : 7);
@@ -294,7 +294,7 @@ function skylineShape(kind: 'hills' | 'town' | 'near', haze: Color, night: numbe
     }
   } else {
     const tint = new Color(night > 0.6 ? 0x0b0f18 : night > 0.2 ? 0x5a5a62 : 0x54708a);
-    const layers = kind === 'hills' ? [[0.7, 4.6], [0.42, 2.9]] : [[0.72, 2.1], [0.5, 1.3]];
+    const layers = kind === 'hills' ? [[0.7, 4.6], [0.42, 2.9]] : kind === 'plain' ? [[0.8, 0.95], [0.6, 0.6]] : [[0.72, 2.1], [0.5, 1.3]];
     layers.forEach(([mist, height], l) => {
       const top = tint.clone().lerp(haze, wet ? 0.93 : mist);
       const n = 220;
@@ -303,7 +303,7 @@ function skylineShape(kind: 'hills' | 'town' | 'near', haze: Color, night: numbe
         const wave = Math.sin(t * 3 + l * 2) * 0.35 + Math.sin(t * 7 + 1 + l) * 0.24 + Math.sin(t * 17 + l * 5) * 0.12 + Math.sin(t * 41) * 0.05;
         return height * Math.max(0.12, 0.62 + wave * 0.75);
       };
-      if (kind === 'hills' || l === 0) for (let i = 0; i < n; i++) quad((i / n) * Math.PI * 2, ((i + 1) / n) * Math.PI * 2, y(i), y(i + 1), top, haze);
+      if (kind !== 'town' || l === 0) for (let i = 0; i < n; i++) quad((i / n) * Math.PI * 2, ((i + 1) / n) * Math.PI * 2, y(i), y(i + 1), top, haze);
       else for (let a = 0; a < Math.PI * 2; ) {
         const w = 0.008 + r() * 0.03;
         const h = 0.4 + r() ** 3 * 4;
