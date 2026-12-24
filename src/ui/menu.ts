@@ -33,6 +33,12 @@ function silhouette(c: CarSpec) {
   return s;
 }
 
+/** 実在の街の、もとにした地図 */
+const CREDITS: Record<string, string | undefined> = {
+  ginza: '地図：国土交通省 PLATEAU を加工、© OpenStreetMap contributors',
+  route: '走りながら街を読み込むので、通信が必要です。地図：国土地理院の地理院タイルを加工、© OpenStreetMap contributors',
+};
+
 /** スタート画面。練習をえらび、車や天気を決めて走り出す */
 export class Menu {
   readonly root: HTMLElement;
@@ -152,6 +158,8 @@ export class Menu {
       if (had && l === now) queueMicrotask(() => b.focus({ preventScroll: true }));
       return b;
     }));
+    const from = CREDITS[s.place];
+    if (from) this.lessons.append(h('p', { class: 'credit' }, from));
 
     const c = CARS.find((x) => x.id === s.car) ?? CARS[0];
     const drive = { FF: '前輪駆動', FR: '後輪駆動', '4WD': '4輪駆動' }[c.drive];
@@ -168,6 +176,7 @@ export class Menu {
 
   /** 場所をえらび直すまで、お知らせを出しておく */
   notice(message: string) {
+    this.sync();
     text(this.warn, message);
     this.warn.hidden = false;
   }

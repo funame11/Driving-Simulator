@@ -116,7 +116,7 @@ export function shade(m: Lit, key: string, o: { head?: string; color?: string; r
 }
 
 const NOISE = `
-float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float h21(vec2 p) { p = mod(p, 1024.0); p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p) {
   vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
@@ -197,6 +197,8 @@ export class Materials {
   private list: Material[] = [];
   private facades = new Map<string, Lit>();
   private signs = new Map<string, Material>();
+  /** 路面の文字 */
+  readonly texts = new Map<string, Lit>();
   private wet = { value: 0 };
   private dusk = { value: 0 };
   night = 0;
@@ -543,6 +545,48 @@ export class Materials {
     return m;
   }
 
+  /** 航空写真を色のもとにした地面。近くでは、草か土かに合わせて細かい模様を足す */
+  land(photoMap: Texture) {
+    const [grass, soil] = [photo('grass'), photo('concrete')];
+    this.landMaps ??= [grass, soil].map((t) => t && this.keep(t));
+    const m = mat({ map: photoMap, rough: 1, env: 0.4 });
+    if (this.landMaps[0] && this.landMaps[1]) shade(m, 'land', {
+      uniforms: { wet: this.wet, tGrass: { value: this.landMaps[0] }, tSoil: { value: this.landMaps[1] } },
+      head: 'uniform float wet; uniform sampler2D tGrass; uniform sampler2D tSoil;',
+      color: `
+        {
+          float near = 1.0 - smoothstep(25.0, 110.0, distance(vWp, cameraPosition));
+          vec3 base = diffuseColor.rgb;
+          // 近くでは写真のぼやけた模様が目立つので、ならした色を混ぜる
+          base = mix(base, textureLod(map, vMapUv, 4.0).rgb, near * 0.6);
+          float green = smoothstep(0.0, 0.035, base.g - max(base.r, base.b) * 0.96);
+          vec2 lp = mod(vWp.xz, 1536.0);
+          vec3 a = texture2D(tGrass, lp / 3.0).rgb * 0.6 + texture2D(tGrass, lp.yx / 12.0).rgb * 0.4;
+          vec3 am = textureLod(tGrass, lp / 3.0, 9.0).rgb;
+          float s = dot(texture2D(tSoil, lp / 3.0).rgb, vec3(0.333)) * 0.65 + dot(texture2D(tSoil, lp.yx / 0.75).rgb, vec3(0.333)) * 0.35;
+          float sm = dot(textureLod(tSoil, lp / 3.0, 9.0).rgb, vec3(0.333));
+          vec3 lawn = base * mix(vec3(1.0), a / max(am, vec3(0.02)), 0.85);
+          vec3 dirt = base * mix(1.0, s / max(sm, 0.02), 0.8) * (0.92 + 0.16 * vnoise(vWp.xz * 1.9));
+          diffuseColor.rgb = mix(base, mix(dirt, lawn, green), near) * mix(1.0, 0.7, wet);
+        }`,
+    });
+    return m;
+  }
+  private landMaps?: (Texture | null)[];
+  private extra: Texture[] = [];
+  private keep(t: Texture) {
+    this.extra.push(t);
+    return t;
+  }
+
+  /** 区画ごとに捨てる材質 */
+  drop(m: Material) {
+    const i = this.list.indexOf(m);
+    if (i >= 0) this.list.splice(i, 1);
+    (m as MeshStandardMaterial).map?.dispose();
+    m.dispose();
+  }
+
   /** 路面に貼る絵 */
   decal(key: string, size: number, draw: (g: CanvasRenderingContext2D) => void) {
     let m = this.signs.get(`d:${key}`) as Lit | undefined;
@@ -566,6 +610,7 @@ export class Materials {
   }
 
   dispose() {
+    for (const t of this.extra) t.dispose();
     for (const m of this.list) {
       for (const k of ['map', 'emissiveMap', 'normalMap', 'roughnessMap'] as const) (m as MeshStandardMaterial)[k]?.dispose();
       m.dispose();

@@ -10,7 +10,6 @@ type HeightFn = (x: number, z: number) => number;
 
 /** 道路標示・標識・木など、どの場所でも使う部品 */
 export class Kit {
-  private texts = new Map<string, ReturnType<typeof mat>>();
   constructor(readonly b: Builder, readonly m: Materials, readonly h: HeightFn = () => 0) {}
 
   /** 線を引く。dash を渡すと破線 */
@@ -102,7 +101,7 @@ export class Kit {
   /** 路面の文字（縦長に書く） */
   text(str: string, x: number, z: number, yaw: number, w: number, l: number, color = '#f1f1ec') {
     const key = str + color;
-    let m = this.texts.get(key);
+    let m = this.m.texts.get(key);
     if (!m) {
       const chars = [...str];
       const map = canvasTexture(128, 128 * chars.length, (g) => {
@@ -113,7 +112,7 @@ export class Kit {
         chars.forEach((ch, i) => g.fillText(ch, 64, 128 * i + 68));
       });
       m = this.m.own(mat({ map, alphaTest: 0.4, layer: 3, rough: 0.8 }));
-      this.texts.set(key, m);
+      this.m.texts.set(key, m);
     }
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
@@ -173,7 +172,7 @@ export class Kit {
 
   private core = new IcosahedronGeometry(1, 1);
   /** 木。lite は遠くの森用 */
-  tree(x: number, z: number, size: number, rand: () => number, kind: 'round' | 'cedar' = 'round', lite = false) {
+  tree(x: number, z: number, size: number, rand: () => number, kind: 'round' | 'cedar' = 'round', lite = false, leaf?: [count: number, size: number]) {
     const y = this.h(x, z) - 0.1;
     if (kind === 'cedar') rand();
     // 木ごとの乱数を使い、画質が変わっても街並みの配置が変わらないようにする
@@ -198,8 +197,8 @@ export class Kit {
     // 芯：向こうが透けすぎないようにし、影も落とす
     const M = new Matrix4().compose(new Vector3(x + lean[0], cy, z + lean[1]), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), r() * 6), new Vector3(R * 0.7, ry * 0.74, R * 0.7));
     this.b.geo(this.m.foliage, this.core, M, 0x9a9a90);
-    const n = lite ? 9 : low ? 14 : getQuality() === 'high' ? 62 : 38;
-    this.crown([x + lean[0], cy, z + lean[1]], R, ry, n, (lite ? 1.05 : low ? 0.9 : getQuality() === 'high' ? 0.64 : 0.74) * size, tint, r);
+    const n = leaf?.[0] ?? (lite ? 9 : low ? 14 : getQuality() === 'high' ? 62 : 38);
+    this.crown([x + lean[0], cy, z + lean[1]], R, ry, n, (leaf?.[1] ?? (lite ? 1.05 : low ? 0.9 : getQuality() === 'high' ? 0.64 : 0.74)) * size, tint, r);
   }
 
   /** 楕円体の表面に沿って、葉の束の絵を並べる */

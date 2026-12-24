@@ -35,7 +35,8 @@ export class Builder {
   private ids = new Map<Material, number>();
   readonly extras = new Group();
 
-  constructor(private cell = 160) {}
+  /** origin を渡すと、そこを原点とした小さな座標で持つ（遠い場所でも形が崩れない） */
+  constructor(private cell = 160, private origin: [number, number] = [0, 0]) {}
 
   private bucket(mat: Material, x: number, z: number, cast: boolean, receive: boolean): Bucket {
     let id = this.ids.get(mat);
@@ -260,7 +261,17 @@ export class Builder {
   }
 
   finish(root: Group) {
+    for (const _ of this.steps(root)) { /* 一度に作る */ }
+  }
+
+  /** 1つずつ作る。長い道では、少しずつ何コマかに分けて進める */
+  *steps(root: Group) {
+    const [ox, oz] = this.origin;
     for (const b of this.pack()) {
+      if (ox || oz) for (let i = 0; i < b.pos.length; i += 3) {
+        b.pos[i] -= ox;
+        b.pos[i + 2] -= oz;
+      }
       const g = new BufferGeometry();
       g.setAttribute('position', new BufferAttribute(new Float32Array(b.pos), 3));
       g.setAttribute('normal', new BufferAttribute(new Float32Array(b.nor), 3));
@@ -272,8 +283,11 @@ export class Builder {
       const m = new Mesh(g, b.mat);
       m.castShadow = b.cast;
       m.receiveShadow = b.receive;
+      m.position.set(ox, 0, oz);
+      m.updateMatrix();
       m.matrixAutoUpdate = false;
       root.add(m);
+      yield;
     }
     root.add(this.extras);
     this.buckets.clear();

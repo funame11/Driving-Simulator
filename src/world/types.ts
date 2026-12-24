@@ -1,5 +1,5 @@
 import type { Group, Vector3 } from 'three';
-import type { Collider, Ground } from '../physics/ground';
+import type { Collider, ColliderGrid, Ground } from '../physics/ground';
 import type { LaneNet } from '../traffic/lanes';
 import type { SignalSystem } from '../traffic/signals';
 
@@ -43,6 +43,18 @@ export interface World {
   lamps: [number, number, number][];
   /** 道路に沿った距離に応じた制限速度など、画面に出す情報 */
   limitAt?: (x: number, z: number) => number | null;
+  /** 走りながら読み込む場所の、当たり判定 */
+  grid?: Pick<ColliderGrid, 'near'>;
+  /** 走りながら読み込む場所で、この位置のまわりがそろうまで待つ */
+  load?: (x: number, z: number) => Promise<void>;
+  /** 車の位置に合わせて、まわりを読み込み、遠くを捨てる。走ってよければ true */
+  follow?: (x: number, z: number) => boolean;
+  /** 街灯の並びが変わったときに呼ぶ */
+  onLamps?: () => void;
+  /** 他の車を、プレイヤーからこの距離の中だけに走らせる [m] */
+  roam?: number;
+  /** 片付けるとき */
+  dispose?: () => void;
   /** 毎回の更新が必要なもの */
   update?: (dt: number, time: number) => void;
 }

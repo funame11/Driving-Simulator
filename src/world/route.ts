@@ -1,0 +1,231 @@
+import { CircleGeometry, Group, Mesh, type Vector3 } from 'three';
+import { ColliderGrid, ROAD, type Collider } from '../physics/ground';
+import { LaneNet } from '../traffic/lanes';
+import { SignalSystem } from '../traffic/signals';
+import type { P3 } from './builder';
+import { getQuality, mat, type Materials } from './materials';
+import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
+import { Field, type Parked, type Tree } from './route-field';
+import { profile, routeLanes } from './route-roads';
+import { buildTile, routeSignals, type Mouth, type Plan, type TileParts } from './route-tile';
+import type { World } from './types';
+
+/** 読み込み中か、読み込んだ区画 */
+interface Slot {
+  i: number;
+  j: number;
+  data: TileData | null;
+  parts: TileParts | null;
+  grid: ColliderGrid | null;
+  work: Generator | null;
+  /** 読み込みに失敗し、次に試すまで待つ時刻 */
+  retry: number;
+  gone: boolean;
+}
+
+/** いちばん低い川底よりも下 [m] */
+const FLOOR = 0;
+
+const key = (i: number, j: number) => `${i},${j}`;
+
+/**
+ * 綾瀬から七光台へ向かう道。長いので、車のまわりの区画だけを取り寄せて作り、離れたら捨てる。
+ * 道路の形・標高・建物の位置は国土地理院、車線や橋や信号の情報は OpenStreetMap から tools/route で作った。
+ */
+export async function buildRoute(m: Materials, src: RouteSource): Promise<World> {
+  const ix = await parseIndex(await src.index());
+  src.version = ix.v;
+  const root = new Group();
+  const size = ix.tile;
+  const low = getQuality() === 'low';
+  /** 作っておく範囲と、出発や再開を待つ範囲 [m] */
+  const REACH = low ? 360 : getQuality() === 'mid' ? 520 : 600;
+  const FIRST = low ? 160 : 260;
+  const exists = new Set(ix.tiles.map(([i, j]) => key(i, j)));
+  const slots = new Map<string, Slot>();
+  const signals = new SignalSystem();
+  const net = new LaneNet();
+  const approaches = routeLanes(ix, net, signals);
+
+  // ---- 道からの距離と、道の高さ ----
+  const cells = new Map<string, [RouteEdge, number][]>();
+  const C = 40;
+  for (const e of ix.edges) e.x.forEach((x, i) => {
+    const k = key(Math.floor(x / C), Math.floor(e.z[i] / C));
+    const l = cells.get(k);
+    if (l) l.push([e, i]);
+    else cells.set(k, [[e, i]]);
+  });
+  const nearest = (x: number, z: number, reach: number) => {
+    let best = Infinity;
+    let hit: [RouteEdge, number] | null = null;
+    const [u, v] = [Math.floor(x / C), Math.floor(z / C)];
+    for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) for (const c of cells.get(key(u + i, v + j)) ?? []) {
+      const d = (c[0].x[c[1]] - x) ** 2 + (c[0].z[c[1]] - z) ** 2;
+      if (d < best) [best, hit] = [d, c];
+    }
+    return { d: Math.sqrt(best), hit };
+  };
+  const slot = (x: number, z: number) => slots.get(key(Math.floor(x / size), Math.floor(z / size)))?.data ?? null;
+  /** データがまだないところでは、いちばん近い道の高さを使う */
+  const guess = (x: number, z: number) => {
+    for (const r of [1, 4, 12]) {
+      const { hit } = nearest(x, z, r);
+      if (hit) return hit[0].h[hit[1]];
+    }
+    return 6;
+  };
+  const height = (x: number, z: number) => slot(x, z)?.height(x, z) ?? guess(x, z);
+  const base = (x: number, z: number) => slot(x, z)?.base(x, z) ?? guess(x, z);
+
+  const mouths = new Map<RouteEdge, Mouth[]>();
+  for (const [x, z, , , half] of ix.side) {
+    const { d, hit } = nearest(x, z, 1);
+    if (!hit || d > 22) continue;
+    const [e, i] = hit;
+    const list = mouths.get(e) ?? [];
+    list.push({ s: e.s[i], side: (x - e.x[i]) * e.nx[i] + (z - e.z[i]) * e.nz[i] > 0 ? 1 : -1, half });
+    mouths.set(e, list);
+  }
+  const water = m.own(mat({ color: 0x35463f, rough: 0.07, metal: 0.1, env: 1.1 }));
+  const plan: Plan = {
+    ix, m, water, approaches, mouths, height, base, lanes: net.lanes,
+    nearMain: (x, z) => Math.min(200, nearest(x, z, 3).d),
+    has: (i, j) => exists.has(key(i, j)),
+  };
+  const poles = routeSignals(plan, signals, root, ix.signals);
+  root.add(signals.buildMesh());
+  const poleGrid = new ColliderGrid(poles);
+
+  const field = new Field(m, (x, z) => slot(x, z)?.kindAt(x, z) ?? 1, height);
+  root.add(field.root);
+
+  // 作っていない遠くの土地。白く抜けて見えないように、低いところに敷いておく
+  const plain = new Mesh(new CircleGeometry(900, 40).rotateX(-Math.PI / 2), m.own(mat({ color: 0x66704f, rough: 1, env: 0.3 })));
+  root.add(plain);
+
+  const lamps: P3[] = [];
+  let lampsChanged = false;
+  const drop = (s: Slot) => {
+    s.gone = true;
+    slots.delete(key(s.i, s.j));
+    if (!s.parts) {
+      s.data?.photo?.dispose();
+      return;
+    }
+    root.remove(s.parts.root);
+    s.parts.root.traverse((o) => (o as Mesh).geometry?.dispose());
+    for (const x of s.parts.own) m.drop(x);
+    field.dirty = lampsChanged = true;
+  };
+  const gap = (s: { i: number; j: number }, x: number, z: number) => Math.hypot(Math.max(s.i * size - x, 0, x - (s.i + 1) * size), Math.max(s.j * size - z, 0, z - (s.j + 1) * size));
+
+  let busy = 0;
+  let failed: unknown = null;
+  const pull = async (s: Slot) => {
+    busy++;
+    try {
+      const t = await loadTile(src, s.i, s.j, size);
+      if (s.gone) {
+        t.photo?.dispose();
+        return;
+      }
+      s.data = t;
+      s.parts = { root: new Group(), colliders: [], lamps: [], trees: [], cars: [], own: [] };
+      root.add(s.parts.root);
+      s.work = buildTile(t, plan, s.parts);
+      failed = null;
+    } catch (e) {
+      failed = e;
+      s.retry = performance.now() + 4000;
+    } finally {
+      busy--;
+    }
+  };
+  /** 足りない区画を取り寄せ、持ち時間 ms のあいだだけ組み立てを進める */
+  const step = (x: number, z: number, ms: number) => {
+    const want = ix.tiles.map(([i, j]) => ({ i, j, d: gap({ i, j }, x, z) })).filter((t) => t.d < REACH).sort((a, b) => a.d - b.d);
+    for (const s of [...slots.values()]) if (gap(s, x, z) > REACH + 110) drop(s);
+    for (const t of want) {
+      if (busy >= 4) break;
+      const k = key(t.i, t.j);
+      let s = slots.get(k);
+      if (!s) slots.set(k, (s = { i: t.i, j: t.j, data: null, parts: null, grid: null, work: null, retry: 0, gone: false }));
+      else if (s.data || !s.retry || performance.now() < s.retry) continue;
+      s.retry = 0;
+      void pull(s);
+    }
+    const end = performance.now() + ms;
+    for (const t of want) {
+      const s = slots.get(key(t.i, t.j));
+      while (s?.work && performance.now() < end) {
+        if (!s.work.next().done) continue;
+        s.work = null;
+        s.grid = new ColliderGrid(s.parts!.colliders);
+        field.dirty = true;
+        if (s.parts!.lamps.length) lampsChanged = true;
+      }
+      if (performance.now() >= end) break;
+    }
+  };
+  const done = (x: number, z: number, r: number) => ix.tiles.every(([i, j]) => gap({ i, j }, x, z) > r || !!slots.get(key(i, j))?.grid);
+
+  const near: Collider[] = [];
+  const all = <T,>(f: (p: TileParts) => T) => [...slots.values()].flatMap((s) => (s.grid ? [f(s.parts!)] : []));
+  let sinceLamps = 0;
+  const world: World = {
+    id: 'route', name: '野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
+    ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
+    grid: {
+      near(x, z, r, out) {
+        poleGrid.near(x, z, r, out);
+        for (const s of slots.values()) if (s.grid && gap(s, x, z) < r) out.push(...s.grid.near(x, z, r, near));
+        return out;
+      },
+    },
+    async load(x, z) {
+      while (!done(x, z, FIRST)) {
+        step(x, z, 40);
+        await new Promise((r) => setTimeout(r, 0));
+        if (failed) throw failed;
+      }
+      lampsChanged = true;
+      sinceLamps = 9;
+    },
+    follow(x, z) {
+      step(x, z, low ? 3 : 4);
+      return done(x, z, 24);
+    },
+    detail(eye: Vector3) {
+      plain.position.set(eye.x, FLOOR, eye.z);
+      field.update(eye, all<Tree[]>((p) => p.trees), all<Parked[]>((p) => p.cars));
+    },
+    update(dt) {
+      sinceLamps += dt;
+      if (!lampsChanged || sinceLamps < 1.5) return;
+      sinceLamps = 0;
+      lampsChanged = false;
+      lamps.length = 0;
+      for (const l of all((p) => p.lamps)) lamps.push(...l);
+      world.onLamps?.();
+    },
+    dispose() {
+      for (const s of [...slots.values()]) drop(s);
+      field.dispose();
+    },
+    spawns: ([
+      ['七光台駅の前', 0, 24, 1],
+      ['清水公園の近くの橋', 6, 180, 1],
+      ['つつみ野の交差点の手前', 19, 60, 1],
+      ['野田橋の手前', 30, 40, 1],
+      ['野田橋の松伏側', 34, 150, 0],
+    ] as const).map(([name, ei, s, end]) => {
+      const e = ix.edges[ei];
+      const q = along(e, s);
+      const w = profile(e, s, q.car);
+      const o = (w.half - w.lane / 2) * (end ? 1 : -1);
+      return { name, x: q.x + q.lx * o, z: q.z + q.lz * o, yaw: q.yaw + (end ? 0 : Math.PI) };
+    }),
+  };
+  return world;
+}

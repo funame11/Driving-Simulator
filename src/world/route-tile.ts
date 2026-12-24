@@ -1,0 +1,605 @@
+import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three';
+import { box, circle, type Collider } from '../physics/ground';
+import { CARS } from '../physics/specs';
+import type { Lane } from '../traffic/lanes';
+import { Builder, linear, type P3 } from './builder';
+import { Kit, WHITE, YELLOW } from './kit';
+import { getQuality, rng, type Materials } from './materials';
+import { CAR_COLORS } from './props';
+import { tileBuildings } from './route-buildings';
+import { along, CURB, type At, type RouteEdge, type RouteIndex, type TileData, type XZ } from './route-data';
+import type { Parked, Tree } from './route-field';
+import { profile, widen, type Approach } from './route-roads';
+import { signalPole } from './roadside';
+import type { SignalSystem } from '../traffic/signals';
+
+/** 道沿いの、脇道が口をあけているところ */
+export interface Mouth { s: number; side: 1 | -1; half: number }
+
+/** 区画を作るときに、道全体から引く情報 */
+export interface Plan {
+  ix: RouteIndex;
+  m: Materials;
+  water: Material;
+  approaches: Approach[];
+  mouths: Map<RouteEdge, Mouth[]>;
+  /** どの区画の上でも使える高さ */
+  height: (x: number, z: number) => number;
+  base: (x: number, z: number) => number;
+  nearMain: (x: number, z: number) => number;
+  has: (i: number, j: number) => boolean;
+  lanes: Lane[];
+}
+
+/** できあがった区画 */
+export interface TileParts {
+  root: Group;
+  colliders: Collider[];
+  lamps: P3[];
+  trees: Tree[];
+  cars: Parked[];
+  own: Material[];
+}
+
+const Y = new Vector3(0, 1, 0);
+
+/** 地面・道路・歩道の面 */
+function sheet(t: TileData, name: string, mat: Material, y: (x: number, z: number) => number, slope: (x: number, z: number) => number, period: number, color?: number) {
+  const V = t.get(`${name}V`);
+  const n = V.length / 2;
+  if (!n) return null;
+  const pos = new Float32Array(n * 3);
+  const nor = new Float32Array(n * 3);
+  const uv = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    const u = V[i * 2] / 100;
+    const v = V[i * 2 + 1] / 100;
+    const [x, z] = [t.x0 + u, t.z0 + v];
+    pos[i * 3] = u;
+    pos[i * 3 + 1] = y(x, z);
+    pos[i * 3 + 2] = v;
+    const dx = slope(x + 3, z) - slope(x - 3, z);
+    const dz = slope(x, z + 3) - slope(x, z - 3);
+    const l = Math.hypot(dx, 6, dz);
+    nor[i * 3] = -dx / l;
+    nor[i * 3 + 1] = 6 / l;
+    nor[i * 3 + 2] = -dz / l;
+    uv[i * 2] = u / period;
+    uv[i * 2 + 1] = v / period;
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(pos, 3));
+  g.setAttribute('normal', new BufferAttribute(nor, 3));
+  g.setAttribute('uv', new BufferAttribute(uv, 2));
+  if (color !== undefined) {
+    const c = linear(color);
+    const a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) a.set(c, i * 3);
+    g.setAttribute('color', new BufferAttribute(a, 3));
+  }
+  const I = t.get(`${name}I`) as Uint16Array;
+  g.setIndex(new BufferAttribute(I.slice(), 1));
+  return place(new Mesh(g, mat), t);
+}
+
+function place(o: Mesh, t: TileData) {
+  o.position.set(t.x0, 0, t.z0);
+  o.updateMatrix();
+  o.matrixAutoUpdate = false;
+  o.receiveShadow = true;
+  o.geometry.computeBoundingSphere();
+  return o;
+}
+
+/** 1つの区画を、少しずつ作る。yield のたびに、ほかの処理へゆずれる */
+export function* buildTile(t: TileData, P: Plan, out: TileParts) {
+  const { m } = P;
+  const { root, colliders } = out;
+  const b = new Builder(128, [t.x0, t.z0]);
+  const height = (x: number, z: number) => (x >= t.x0 && z >= t.z0 && x < t.x0 + t.size && z < t.z0 + t.size ? t.height(x, z) : P.height(x, z));
+  /** 建物や塀や木を置く高さ */
+  const k = new Kit(b, m, height);
+  /** 車道に描く線の高さ */
+  const p = new Kit(b, m, t.base);
+  /** 敷地に描く線の高さ */
+  const lot = new Kit(b, m, (x, z) => t.under(x, z) + t.lift(x, z) + 0.03);
+  const inside = (x: number, z: number) => x >= t.x0 && z >= t.z0 && x < t.x0 + t.size && z < t.z0 + t.size;
+  const low = getQuality() === 'low';
+
+  // ---- 地面 ----
+  let land: Material = m.grass;
+  if (t.photo) {
+    land = m.land(t.photo);
+    out.own.push(land);
+  }
+  const lift = (x: number, z: number) => t.under(x, z) + t.lift(x, z);
+  for (const o of [
+    sheet(t, 'land', land, lift, t.under, t.size),
+    sheet(t, 'road', m.asphalt, t.base, t.base, 3.2),
+    sheet(t, 'walk', m.walk, (x, z) => t.base(x, z) + CURB, t.base, 3.2, 0xd8d6d0),
+  ]) if (o) { root.add(o); yield; }
+  water(t, P.water, root);
+  curbs(t, b, m);
+  yield;
+
+  // ---- 建物 ----
+  yield* tileBuildings(k, t, colliders, P.nearMain);
+  const walls = colliders.slice();
+  const free = (x: number, z: number, r: number) => walls.every((c) => {
+    const [dx, dz] = [x - c.x, z - c.z];
+    if (Math.abs(dx) + Math.abs(dz) > c.hx + c.hz + r + 3) return true;
+    const [cs, sn] = [Math.cos(c.rot), Math.sin(c.rot)];
+    return Math.abs(dx * cs - dz * sn) > c.hx + r || Math.abs(dx * sn + dz * cs) > c.hz + r;
+  });
+
+  // ---- 道の標示と、道ばたの物 ----
+  const reach = t.size * 0.75 + 20;
+  const [mx, mz] = [t.x0 + t.size / 2, t.z0 + t.size / 2];
+  for (const e of P.ix.edges) {
+    if (!e.x.some((x, i) => Math.abs(x - mx) < reach && Math.abs(e.z[i] - mz) < reach)) continue;
+    paintEdge(e, P, p, t, inside);
+    furnish(e, P, k, t, out, inside, free);
+    bridge(e, t, k, colliders, inside);
+    yield;
+  }
+  for (const a of P.approaches) approach(a, P, p, k, t, colliders, inside, free);
+  for (const [x, z, ux, uz, half] of P.ix.side) if (inside(x, z)) sideMouth(x, z, ux, uz, half, P, p, k, t, colliders, free);
+  yield;
+  for (const [pts, w] of P.ix.bridges) smallBridge(pts, w, t, k, colliders, inside);
+  for (const [x, z, kind, name] of P.ix.stops) if (kind === 'bus_stop' && inside(x, z)) busStop(x, z, name, k, t, colliders, free);
+  for (const n of P.ix.nodes) if (n.end && inside(n.x, n.z)) deadEnd(P, P.ix.nodes.indexOf(n), k, colliders);
+  yield* railway(P, t, k, inside);
+  yield* fences(t, k, colliders);
+
+  // ---- 駐車場 ----
+  const S = t.get('stall');
+  for (let i = 0; i < S.length; i += 3) {
+    const [x, z, yaw] = [t.x0 + S[i] / 100, t.z0 + S[i + 1] / 100, S[i + 2] / 5000];
+    for (const d of [-1.25, 1.25]) lot.mark(x, z, yaw, 0.12, 5, WHITE, d);
+    if (i % 90 === 0) yield;
+  }
+  const C = t.get('car');
+  for (let i = 0; i < C.length; i += 4) {
+    const [x, z, yaw, r] = [t.x0 + C[i] / 100, t.z0 + C[i + 1] / 100, C[i + 2] / 5000, C[i + 3]];
+    if (!free(x, z, 0.9)) continue;
+    const index = [0, 0, 1, 1, 1, 2, 3, 4, 4, 6][r % 10];
+    const spec = CARS[index];
+    // 枠の中央に、車体の中央を合わせる
+    const off = -spec.wheelbase / 2 - spec.frontOverhang + spec.length / 2;
+    const [ax, az] = [x - Math.sin(yaw) * off, z - Math.cos(yaw) * off];
+    out.cars.push({ index, color: CAR_COLORS[(r * 7) % CAR_COLORS.length], M: new Matrix4().compose(new Vector3(ax, lift(ax, az) + 0.02, az), new Quaternion().setFromAxisAngle(Y, yaw), new Vector3(1, 1, 1)) });
+    colliders.push(box(x, z, spec.width / 2, spec.length / 2, yaw, '停車中の車'));
+  }
+  const Q = t.get('solar');
+  for (let i = 0; i < Q.length; i += 2) {
+    const [x, z] = [t.x0 + Q[i] / 100, t.z0 + Q[i + 1] / 100];
+    const y = t.under(x + 4, z + 1);
+    b.poly(m.glass, [[x, y + 0.7, z + 2.6], [x + 7.6, y + 0.7, z + 2.6], [x + 7.6, y + 1.8, z], [x, y + 1.8, z]], { color: 0x223044, cast: true });
+    b.poly(m.metal, [[x + 7.6, y + 0.68, z + 2.6], [x, y + 0.68, z + 2.6], [x, y + 1.78, z], [x + 7.6, y + 1.78, z]], { color: 0x8a8f90 });
+    if (!low) for (const u of [0.5, 7.1]) for (const [v, h] of [[2.2, 0.8], [0.3, 1.6]]) b.pole(m.metal, x + u, y - 0.1, z + v, 0.04, h, 0x9ba0a0, 0.04, 5);
+    if (i % 60 === 0) yield;
+  }
+
+  // ---- 木 ----
+  const T = t.get('tree');
+  for (let i = 0; i < T.length; i += 5) {
+    const [x, z, r, g] = [t.x0 + T[i] / 100, t.z0 + T[i + 1] / 100, T[i + 2] / 20, T[i + 3]];
+    const turn = (T[i] * 0.37 + T[i + 1] * 0.11) % 6.28;
+    out.trees.push({ x, y: lift(x, z), z, size: r / 1.5, kind: (T[i] + T[i + 1]) % 3, turn, tint: Math.min(1, Math.max(0, (g - 60) / 70)) });
+    colliders.push(circle(x, z, Math.min(0.28, r * 0.09), '木'));
+  }
+
+  // ---- 走れる範囲の端 ----
+  const h = t.size / 2;
+  for (const [i, j, x, z, hx, hz] of [[-1, 0, t.x0 + 0.5, mz, 0.5, h], [1, 0, t.x0 + t.size - 0.5, mz, 0.5, h], [0, -1, mx, t.z0 + 0.5, h, 0.5], [0, 1, mx, t.z0 + t.size - 0.5, h, 0.5]] as const) {
+    if (!P.has(t.i + i, t.j + j)) colliders.push(box(x, z, hx, hz, 0, '街の端'));
+  }
+  yield* b.steps(root);
+}
+
+function water(t: TileData, mat: Material, root: Group) {
+  const V = t.get('watV');
+  const L = t.get('watL');
+  if (!V.length) return;
+  const n = V.length / 2;
+  const pos = new Float32Array(n * 3);
+  const nor = new Float32Array(n * 3);
+  let at = 0;
+  for (let q = 0; q < L.length; q += 2) for (let i = 0; i < L[q]; i++, at++) {
+    pos.set([V[at * 2] / 100, L[q + 1] / 100, V[at * 2 + 1] / 100], at * 3);
+    nor[at * 3 + 1] = 1;
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(pos, 3));
+  g.setAttribute('normal', new BufferAttribute(nor, 3));
+  root.add(place(new Mesh(g, mat), t));
+}
+
+/** 縁石と、車道ぎわのコンクリートの溝 */
+function curbs(t: TileData, b: Builder, m: Materials) {
+  const C = t.get('curb');
+  for (let i = 0; i < C.length; i += 4) {
+    const [ax, az, bx, bz] = [t.x0 + C[i] / 100, t.z0 + C[i + 1] / 100, t.x0 + C[i + 2] / 100, t.z0 + C[i + 3] / 100];
+    const l = Math.hypot(bx - ax, bz - az);
+    if (l < 0.03) continue;
+    // n は車道の側
+    const [nx, nz] = [-(bz - az) / l, (bx - ax) / l];
+    const [cx, cz] = [(ax + bx) / 2 - nx * 0.4, (az + bz) / 2 - nz * 0.4];
+    const [ya, yb] = [t.base(ax, az), t.base(bx, bz)];
+    const walk = t.walk(cx, cz) > 0.1;
+    const [ha, hb] = walk ? [ya + CURB, yb + CURB] : [Math.max(ya, t.under(ax, az) + t.lift(ax, az)), Math.max(yb, t.under(bx, bz) + t.lift(bx, bz))];
+    const color = walk ? 0xc9c7c0 : 0xa9a69d;
+    b.poly(m.concrete, [[ax, ya - 0.06, az], [bx, yb - 0.06, bz], [bx, hb, bz], [ax, ha, az]], { color, normal: [nx, 0, nz], uvs: [[0, 0], [l, 0], [l, 0.2], [0, 0.2]] });
+    const band = (o0: number, o1: number, up: number, c: number, lift: number) => b.poly(m.gutter, [
+      [ax + nx * o1, ya + up, az + nz * o1], [bx + nx * o1, yb + up, bz + nz * o1], [bx + nx * o0, yb + up + lift, bz + nz * o0], [ax + nx * o0, ya + up + lift, az + nz * o0],
+    ], { color: c, normal: [0, 1, 0] });
+    if (walk) band(-0.17, 0, CURB + 0.004, 0xcfcdc6, 0);
+    if (l > 0.4) band(0, 0.4, 0.005, 0xa3a19a, 0.004);
+  }
+}
+
+const shiftAt = (q: At, o: number): XZ => [q.x + q.lx * o, q.z + q.lz * o];
+
+/** 中央線・車道の外側の線 */
+function paintEdge(e: RouteEdge, P: Plan, p: Kit, t: TileData, inside: (x: number, z: number) => boolean) {
+  const gaps = P.mouths.get(e) ?? [];
+  const [N0, N1] = [P.ix.nodes[e.a], P.ix.nodes[e.b]];
+  const from = N0.end ? 0 : e.flare[0] + 3;
+  const to = e.len - (N1.end ? 0 : e.flare[1] + 3);
+  const stop0 = N0.end ? 0 : N0.signal ? e.stop[0] : from;
+  const stop1 = e.len - (N1.end ? 0 : N1.signal ? e.stop[1] : e.flare[1] + 3);
+  const piece = (a: number, b: number, off: (s: number, q: At) => number, w: number, color: number) => {
+    const [q, r] = [along(e, a), along(e, b)];
+    if (!inside((q.x + r.x) / 2, (q.z + r.z) / 2)) return;
+    const [u, v] = [shiftAt(q, off(a, q)), shiftAt(r, off(b, r))];
+    // 車道からはみ出すところには引かない
+    if ([u, v].every(([x, z]) => !inside(x, z) || (t.kindAt(x, z) === 1 && t.walk(x, z) < 0.05))) p.line([u, v], w, color);
+  };
+  const run = (a: number, b: number, off: (s: number, q: At) => number, w: number, color: number, dash?: [number, number], skip?: (s: number) => boolean) => {
+    const step = dash ? dash[0] + dash[1] : 4;
+    for (let s = a; s < b - 0.2; s += step) {
+      const end = Math.min(b, dash ? s + dash[0] : s + step);
+      if (skip?.((s + end) / 2)) continue;
+      if (dash && dash[0] > 5) { piece(s, (s + end) / 2, off, w, color); piece((s + end) / 2, end, off, w, color); } else piece(s, end, off, w, color);
+    }
+  };
+  // 外側の線
+  if (e.sh > 0.25) for (const side of [1, -1] as const) {
+    run(from, to, (_, q) => side * (q.car / 2 - e.sh), 0.15, WHITE, undefined, (s) => gaps.some((g) => g.side === side && Math.abs(g.s - s) < g.half + 1.6));
+  }
+  if (!e.big && e.lw < 2.7) return;
+  // 中央線：右折レーンのところでは、対向車線の側へずれる
+  const pocketA = P.approaches.find((a) => a.edge === e && a.end === 0);
+  const pocketB = P.approaches.find((a) => a.edge === e && a.end === 1);
+  const center = (s: number, q: At) => {
+    const w = profile(e, s, q.car);
+    return widen(e, 1, s) >= widen(e, 0, s) ? -w.half + w.lane : w.half - w.lane;
+  };
+  const solid = (s: number) => (!N0.end && s < stop0 + 32) || (!N1.end && s > stop1 - 32) || widen(e, 0, s) > 0 || widen(e, 1, s) > 0;
+  const color = e.limit >= 50 ? YELLOW : WHITE;
+  if (e.limit >= 50) run(stop0, stop1, center, 0.15, color);
+  else {
+    run(stop0, stop1, center, 0.15, color, undefined, (s) => !solid(s));
+    run(stop0, stop1, center, 0.15, color, [5, 5], solid);
+  }
+  // 直進の車線と右折レーンの間
+  for (const [side, ap] of [[0, pocketA], [1, pocketB]] as const) {
+    if (!e.pk[side] || !ap) continue;
+    const at = (d: number) => (side ? e.len - d : d);
+    const off = (s: number, q: At) => {
+      const w = profile(e, s, q.car);
+      return (side ? 1 : -1) * (w.half - w.lane);
+    };
+    const [near, far] = [e.stop[side], e.stop[side] + e.pk[side]];
+    // 車線の間の線。右折レーンが広がりはじめるところまで、ゼブラのふちとして延ばす
+    let last = far;
+    if (!ap.pocket) while (last < e.len - 4 && widen(e, side, at(last + 2)) > 0.12) last += 2;
+    run(Math.min(at(near), at(last)), Math.max(at(near), at(last)), off, 0.12, WHITE);
+    if (ap.pocket) continue;
+    // 右へ曲がる道がないところは、ゼブラで埋める
+    const o = side ? 1 : -1;
+    for (let d = near + 1; d + 1.6 < last; d += 3) {
+      const [u, v] = [[d, 1], [d + 1.6, -1]].map(([q, k]) => {
+        const r = along(e, at(q));
+        const w = profile(e, at(q), r.car);
+        return shiftAt(r, o * k * (w.half - w.lane));
+      });
+      if (inside(u[0], u[1])) p.line([u, v], 0.4, WHITE);
+    }
+  }
+}
+
+/** 停止線・横断歩道・矢印 */
+function approach(a: Approach, P: Plan, p: Kit, k: Kit, t: TileData, colliders: Collider[], inside: (x: number, z: number) => boolean, free: (x: number, z: number, r: number) => boolean) {
+  const e = a.edge;
+  const q = along(e, a.s);
+  if (!inside(q.x, q.z)) return;
+  const side = a.end ? 1 : -1;
+  const w = profile(e, a.s, q.car);
+  const left = w.half;
+  const right = w.half - (a.pocket || (e.pk[a.end] && w.f > 0.5) ? 2 : 1) * w.lane;
+  if (P.ix.nodes[a.node].signal) {
+    const [cx, cz] = shiftAt(q, (side * (left + right)) / 2);
+    p.mark(cx, cz, a.yaw, left - right - 0.15, 0.42);
+    // 横断歩道
+    const room = a.end ? e.len - a.s : a.s;
+    if (room > 9) p.crosswalk(q.x + a.dx * 3.7, q.z + a.dz * 3.7, a.yaw, q.car - 0.6, 3.2);
+    const kinds = a.turns.map((v) => (v.has(0) ? 's' : '') + (v.has(-1) ? 'l' : '') + (v.has(1) ? 'r' : ''));
+    if (a.pocket) for (const back of [8, 27]) kinds.forEach((kind, i) => {
+      const s = a.s - side * back;
+      const r = along(e, s);
+      const v = profile(e, s, r.car);
+      const [x, z] = shiftAt(r, side * (v.half - v.lane * (i + 0.5) + (kind.includes('r') ? 0.4 : kind.includes('l') ? -0.4 : 0)));
+      if (['s', 'l', 'r', 'sl', 'sr'].includes(kind) && inside(x, z)) p.arrow(x, z, a.yaw, kind as 's');
+    });
+  }
+  // 制限速度の標識
+  if (e.big && e.len > 200) {
+    const s = a.s - side * 74;
+    const r = along(e, s);
+    const o = side > 0 ? r.L : r.R;
+    for (const d of [o - 0.35, o + 0.4]) {
+      const [x, z] = shiftAt(r, side * d);
+      if (!inside(x, z) || (t.kindAt(x, z) === 1 && t.walk(x, z) < 0.15) || !free(x, z, 0.4)) continue;
+      k.sign(`limit${e.limit >= 50 ? 50 : e.limit >= 40 ? 40 : 30}`, x, z, a.yaw, { h: 2.3 });
+      colliders.push(circle(x, z, 0.05, '標識'));
+      break;
+    }
+  }
+}
+
+/** 脇道から幹線へ出るところの、一時停止 */
+function sideMouth(x: number, z: number, ux: number, uz: number, half: number, P: Plan, p: Kit, k: Kit, t: TileData, colliders: Collider[], free: (x: number, z: number, r: number) => boolean) {
+  if (P.nearMain(x, z) > 25 || half < 1.8) return;
+  // 信号のある交差点の中の道には、いらない
+  if (P.approaches.some((a) => Math.hypot(P.ix.nodes[a.node].x - x, P.ix.nodes[a.node].z - z) < 24)) return;
+  const yaw = Math.atan2(-ux, -uz);
+  const [lx, lz] = [uz, -ux];
+  const r = rng(Math.abs(Math.round(x * 3 + z * 7)));
+  const back = 1.2;
+  const wide = half > 2.6;
+  const w = wide ? half - 0.35 : half * 2 - 0.7;
+  const o = wide ? half / 2 : 0;
+  const [cx, cz] = [x - ux * back + lx * o, z - uz * back + lz * o];
+  if (t.kindAt(cx, cz) !== 1 || r() < 0.18) return;
+  p.mark(cx, cz, yaw, w, 0.42);
+  p.text('止まれ', cx - ux * 4, cz - uz * 4, yaw, Math.min(1.8, w * 0.8), 4.6);
+  for (const d of [half + 0.45, half + 0.9]) {
+    const [sx, sz] = [x - ux * back + lx * d, z - uz * back + lz * d];
+    if (t.kindAt(sx, sz) === 1 || !free(sx, sz, 0.35)) continue;
+    k.sign('stop', sx, sz, yaw, { h: 1.9, size: 0.7 });
+    colliders.push(circle(sx, sz, 0.05, '標識'));
+    return;
+  }
+}
+
+/** 電柱・電線・街灯・歩道の柵 */
+function furnish(e: RouteEdge, P: Plan, k: Kit, t: TileData, out: TileParts, inside: (x: number, z: number) => boolean, free: (x: number, z: number, r: number) => boolean) {
+  const gaps = P.mouths.get(e) ?? [];
+  const onBridge = (s: number, pad: number) => e.bridge.some(([a, b]) => s > a - pad && s < b + pad);
+  const mouth = (s: number, side: number, pad: number) => gaps.some((g) => g.side === side && Math.abs(g.s - s) < g.half + pad);
+  const seed = Math.abs(Math.round(e.x[0] * 3 + e.z[0]));
+  const main = seed % 2 ? 1 : -1;
+  /** 電柱の位置。となりの区画からも同じ答えになるように、道だけから決める */
+  const pole = (n: number): XZ | null => {
+    const s = 24 + n * 31;
+    if (s > e.len - 22 || onBridge(s, 6)) return null;
+    let q = s;
+    for (let i = 0; i < 6 && mouth(q, main, 1.2); i++) q += 2.5;
+    const r = along(e, q);
+    const edge = main > 0 ? r.L : r.R;
+    return shiftAt(r, main * (edge - r.car / 2 > 1.6 ? edge - 0.3 : edge + 0.35));
+  };
+  for (let n = 0; 24 + n * 31 < e.len; n++) {
+    const a = pole(n);
+    if (!a || !inside(a[0], a[1])) continue;
+    const r = along(e, 24 + n * 31);
+    if (t.kindAt(a[0], a[1]) === 1 && t.walk(a[0], a[1]) < 0.1) continue;
+    if (free(a[0], a[1], 0.3)) {
+      k.utilityPole(a[0], a[1], r.yaw);
+      out.colliders.push(circle(a[0], a[1], 0.17, '電柱'));
+    }
+    const b = pole(n + 1);
+    if (b) k.wires(a, b, r.yaw);
+  }
+  if (e.big) for (let s = 30; s < e.len - 20; s += 42) {
+    if (mouth(s, -main, 1.4)) continue;
+    const r = along(e, s);
+    const edge = main > 0 ? r.R : r.L;
+    const [x, z] = shiftAt(r, -main * (edge - r.car / 2 > 1.6 ? r.car / 2 + 0.55 : edge + 0.4));
+    if (!inside(x, z) || (t.kindAt(x, z) === 1 && t.walk(x, z) < 0.1) || !free(x, z, 0.4)) continue;
+    k.streetLight(x, z, r.yaw + (main < 0 ? 0 : Math.PI), out.lamps, 8, 2);
+    out.colliders.push(circle(x, z, 0.12, '街灯'));
+  }
+  // 歩道の柵
+  if (!e.big) return;
+  for (const side of [1, -1] as const) for (let s = 26, n = 0; s < e.len - 26; s += 2, n++) {
+    if (((seed + Math.floor(n / 12) * 7 + (side > 0 ? 3 : 0)) % 5) > 1 || n % 12 > 10 || mouth(s + 1, side, 2.2)) continue;
+    const [a, b] = [along(e, s), along(e, s + 2)];
+    const o = (q: At) => side * (q.car / 2 + 0.32);
+    const [u, v] = [shiftAt(a, o(a)), shiftAt(b, o(b))];
+    if (!inside((u[0] + v[0]) / 2, (u[1] + v[1]) / 2) || t.walk(...u) < 0.12 || t.walk(...v) < 0.12) continue;
+    k.guardPipe(u, v);
+    out.colliders.push(box((u[0] + v[0]) / 2, (u[1] + v[1]) / 2, 0.05, 1, a.yaw, '歩道の柵'));
+  }
+}
+
+/** 橋の、わきの壁と手すり */
+function bridge(e: RouteEdge, t: TileData, k: Kit, colliders: Collider[], inside: (x: number, z: number) => boolean) {
+  for (const [s0, s1] of e.bridge) for (let s = Math.max(0, s0); s < Math.min(e.len, s1) - 0.5; s += 4) {
+    const [q, r] = [along(e, s), along(e, Math.min(e.len, s1, s + 4))];
+    if (!inside((q.x + r.x) / 2, (q.z + r.z) / 2)) continue;
+    rail(k, t, colliders, shiftAt(q, q.L + 0.15), shiftAt(r, r.L + 0.15), shiftAt(q, -q.R - 0.15), shiftAt(r, -r.R - 0.15), q.yaw);
+    // 橋脚
+    if (Math.floor(s / 24) !== Math.floor((s + 4) / 24)) {
+      const g = t.under(q.x, q.z);
+      const d = t.base(q.x, q.z) - 0.9;
+      if (d - g > 1.2) k.b.box(k.m.concrete, q.x, g - 1, q.z, (q.L + q.R) * 0.8, d - g + 1, 1.5, { rot: q.yaw, color: 0xaaa79e });
+    }
+  }
+}
+
+function rail(k: Kit, t: TileData, colliders: Collider[], a0: XZ, a1: XZ, b0: XZ, b1: XZ, yaw: number) {
+  const D = 0.95;
+  const y = (q: XZ) => t.base(q[0], q[1]);
+  for (const [u, v, flip] of [[a0, a1, false], [b0, b1, true]] as const) {
+    if (t.under(...u) > y(u) - 0.35 && t.under(...v) > y(v) - 0.35) continue;
+    const l = Math.hypot(v[0] - u[0], v[1] - u[1]);
+    const h = (y(u) + y(v)) / 2;
+    k.b.box(k.m.concrete, (u[0] + v[0]) / 2, h - D, (u[1] + v[1]) / 2, 0.32, D + 0.3, l + 0.04, { rot: Math.atan2(u[0] - v[0], u[1] - v[1]), color: 0xb9b6ad, bottom: true });
+    const p = new Kit(k.b, k.m, (x, z) => t.base(x, z) + 0.3);
+    p.guardPipe([...u], [...v], 0xd9dcda);
+    colliders.push(box((u[0] + v[0]) / 2, (u[1] + v[1]) / 2, 0.18, l / 2, yaw, flip ? '橋の手すり' : '橋の手すり'));
+  }
+  const at = (q: XZ): P3 => [q[0], y(q) - D * 0.95, q[1]];
+  k.b.poly(k.m.concrete, [at(a0), at(b0), at(b1), at(a1)].reverse(), { color: 0x8f8d86, cast: true });
+}
+
+function smallBridge(pts: XZ[], w: number, t: TileData, k: Kit, colliders: Collider[], inside: (x: number, z: number) => boolean) {
+  for (let i = 1; i < pts.length; i++) {
+    const [p, q] = [pts[i - 1], pts[i]];
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const n = Math.max(1, Math.round(l / 4));
+    const [nx, nz] = [(q[1] - p[1]) / l, -(q[0] - p[0]) / l];
+    const at = (f: number, o: number): XZ => [p[0] + (q[0] - p[0]) * f + nx * o, p[1] + (q[1] - p[1]) * f + nz * o];
+    for (let j = 0; j < n; j++) {
+      const c = at((j + 0.5) / n, 0);
+      if (!inside(c[0], c[1])) continue;
+      const o = w / 2 + 0.4;
+      rail(k, t, colliders, at(j / n, o), at((j + 1) / n, o), at(j / n, -o), at((j + 1) / n, -o), Math.atan2(nz, -nx));
+    }
+  }
+}
+
+function busStop(x: number, z: number, name: string, k: Kit, t: TileData, colliders: Collider[], free: (x: number, z: number, r: number) => boolean) {
+  // 地図の点は車道の上にもあるので、近くの歩道か敷地へ寄せる
+  for (let r = 0; r < 7; r += 0.5) for (let a = 0; a < 12; a++) {
+    const [px, pz] = [x + Math.cos(a * 0.524) * r, z + Math.sin(a * 0.524) * r];
+    if ((t.kindAt(px, pz) === 1 && t.walk(px, pz) < 0.4) || !free(px, pz, 0.4)) continue;
+    const y = k.h(px, pz);
+    k.b.pole(k.m.metal, px, y, pz, 0.2, 0.12, 0x8d9191, 0.2, 10);
+    k.b.pole(k.m.metal, px, y, pz, 0.035, 2.4, 0xc9ccce);
+    const yaw = Math.atan2(x - px || 1, z - pz) + Math.PI / 2;
+    for (const e of [0, Math.PI]) {
+      k.plate('バス', '#1d62b0', '#fff', px, y + 1.95, pz, yaw + e, 0.5, 0.5);
+      k.plate(name || 'のりば', '#f6f6f2', '#222', px, y + 1.5, pz, yaw + e, 0.62, 0.34);
+    }
+    colliders.push(circle(px, pz, 0.2, 'バス停'));
+    return;
+  }
+}
+
+/** 走れる道の終わり */
+function deadEnd(P: Plan, node: number, k: Kit, colliders: Collider[]) {
+  const e = P.ix.edges.find((q) => q.a === node || q.b === node);
+  if (!e) return;
+  const end = e.b === node;
+  const q = along(e, end ? e.len - 1 : 1);
+  const yaw = q.yaw + (end ? 0 : Math.PI);
+  const c = new Kit(k.b, k.m, P.base);
+  const y = c.h(q.x, q.z);
+  const n = Math.max(2, Math.round(q.car / 2.1));
+  for (let i = 0; i < n; i++) {
+    const o = ((i + 0.5) / n - 0.5) * q.car;
+    const [x, z] = shiftAt(q, o);
+    k.b.box(k.m.metal, x, y + 0.72, z, 1.6, 0.26, 0.05, { rot: yaw, color: 0xe2b21c, bottom: true });
+    k.b.box(k.m.metal, x, y + 0.4, z, 1.6, 0.14, 0.05, { rot: yaw, color: 0x2a2a28, bottom: true });
+    for (const s of [-0.7, 0.7]) k.b.box(k.m.metal, x + s * Math.cos(yaw), y, z - s * Math.sin(yaw), 0.05, 0.98, 0.5, { rot: yaw, color: 0xd6d8d6 });
+  }
+  k.plate('この先 走れません', '#f3c11b', '#1b1b1b', q.x, y + 1.05, q.z, yaw, 2.6, 0.5);
+  colliders.push(box(q.x, q.z, q.car / 2, 0.3, yaw, '通行止め'));
+}
+
+/** 線路：砂利・まくらぎ・レール・架線柱 */
+function* railway(P: Plan, t: TileData, k: Kit, inside: (x: number, z: number) => boolean) {
+  for (const pts of P.ix.rail) {
+    let run = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [p, q] = [pts[i - 1], pts[i]];
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const n = Math.max(1, Math.round(l / 4));
+      const [nx, nz] = [(q[1] - p[1]) / l, -(q[0] - p[0]) / l];
+      const yaw = Math.atan2(nz, -nx);
+      const at = (f: number, o: number): XZ => [p[0] + (q[0] - p[0]) * f + nx * o, p[1] + (q[1] - p[1]) * f + nz * o];
+      for (let j = 0; j < n; j++, run++) {
+        const c = at((j + 0.5) / n, 0);
+        if (!inside(c[0], c[1])) continue;
+        const [f0, f1] = [j / n, (j + 1) / n];
+        const cross = t.kindAt(c[0], c[1]) === 1;
+        const up = cross ? 0.01 : 0.32;
+        const y = (g: XZ) => t.base(g[0], g[1]) + up;
+        const v = (g: XZ, e = 0): P3 => [g[0], y(g) + e, g[1]];
+        if (!cross) {
+          k.b.poly(k.m.concrete, [v(at(f0, 1.5)), v(at(f0, -1.5)), v(at(f1, -1.5)), v(at(f1, 1.5))], { color: 0x7d7265, normal: [0, 1, 0] });
+          for (const s of [1, -1]) {
+            const w = [v(at(f0, 2.2 * s), -0.45), v(at(f1, 2.2 * s), -0.45), v(at(f1, 1.5 * s)), v(at(f0, 1.5 * s))];
+            k.b.poly(k.m.concrete, s > 0 ? w : w.reverse(), { color: 0x74695d });
+          }
+          if (getQuality() !== 'low' && P.nearMain(c[0], c[1]) < 160) for (let e = 0; e < 6; e++) {
+            const [sx, sz] = at(f0 + ((f1 - f0) * (e + 0.5)) / 6, 0);
+            k.b.box(k.m.concrete, sx, t.base(sx, sz) + up - 0.02, sz, 2.1, 0.07, 0.22, { rot: yaw, color: 0x9c958a, cast: false });
+          }
+          if (run % 12 === 0) {
+            const [px, pz] = at(f0, 2.9);
+            const g = t.base(px, pz);
+            k.b.pole(k.m.metal, px, g, pz, 0.15, 7.6, 0x9aa09f, 0.12, 8);
+            const [ex, ez] = at(f0, -0.3);
+            k.b.beam(k.m.metal, [px, g + 6.6, pz], [ex, g + 6.1, ez], 0.07, 0x8d9392);
+          }
+        }
+        for (const s of [-0.534, 0.534]) k.b.beam(k.m.metal, v(at(f0, s), 0.09), v(at(f1, s), 0.09), 0.07, 0x7a6a5e, false);
+        if (P.nearMain(c[0], c[1]) < 200) k.b.beam(k.m.solid, v(at(f0, 0), 5.4), v(at(f1, 0), 5.4), 0.025, 0x3a3c3d, false);
+      }
+      yield;
+    }
+  }
+}
+
+/** 塀・生け垣・柵 */
+function* fences(t: TileData, k: Kit, colliders: Collider[]) {
+  const F = t.get('fence');
+  const { b, m } = k;
+  for (let i = 0; i < F.length; i += 5) {
+    const [ax, az, bx, bz, kind] = [t.x0 + F[i] / 100, t.z0 + F[i + 1] / 100, t.x0 + F[i + 2] / 100, t.z0 + F[i + 3] / 100, F[i + 4]];
+    const l = Math.hypot(bx - ax, bz - az);
+    const [cx, cz] = [(ax + bx) / 2, (az + bz) / 2];
+    const yaw = Math.atan2(ax - bx, az - bz);
+    const y = k.h(cx, cz);
+    const tone = Math.abs(Math.round(cx * 0.05) * 7 + Math.round(cz * 0.05) * 3) % 4;
+    if (kind === 1) {
+      b.box(m.concrete, cx, y - 0.3, cz, 0.13, 1.35 + (tone % 2) * 0.2, l + 0.02, { rot: yaw, color: [0xb4b2aa, 0xa8a59c, 0xc6bba6, 0x9f9f9b][tone] });
+      b.box(m.concrete, cx, y + 1.05 + (tone % 2) * 0.2, cz, 0.18, 0.06, l + 0.02, { rot: yaw, color: 0x9b9992 });
+    } else if (kind === 2) k.hedge(cx, cz, yaw, l, 0.55, 1.05 + tone * 0.1);
+    else if (kind === 3) {
+      b.box(m.concrete, cx, y - 0.3, cz, 0.12, 0.72, l + 0.02, { rot: yaw, color: 0xb7b4ab });
+      for (const h of [0.52, 0.72, 0.92, 1.12]) b.box(m.metal, cx, y + h, cz, 0.03, 0.11, l, { rot: yaw, color: [0x6a5a4c, 0x4c4f52, 0xc9ccca, 0x6a5a4c][tone] });
+      b.pole(m.metal, ax, y + 0.3, az, 0.035, 0.95, 0x55585a, 0.035, 5);
+    } else {
+      b.pole(m.metal, ax, k.h(ax, az), az, 0.04, 1.15, 0xdfe2df, 0.04, 5);
+      for (const h of [0.4, 0.75, 1.1]) b.beam(m.metal, [ax, k.h(ax, az) + h, az], [bx, k.h(bx, bz) + h, bz], 0.045, 0xdfe2df, h > 1);
+    }
+    colliders.push(box(cx, cz, 0.1, l / 2, yaw, kind === 2 ? '生け垣' : kind === 1 ? '塀' : '柵'));
+    if (i % 100 === 0) yield;
+  }
+}
+
+/** 信号機は、遠くからも見えるので、はじめに全部作っておく */
+export function routeSignals(P: Plan, signals: SignalSystem, root: Group, poles: [number, number, number, number, number][]) {
+  const out: Collider[] = [];
+  for (const [ei, end, x, z] of poles) {
+    const e = P.ix.edges[ei];
+    const a = P.approaches.find((q) => q.edge === e && q.end === end);
+    if (!a || a.group < 0) continue;
+    const b = new Builder(160, [Math.round(x), Math.round(z)]);
+    const q = along(e, a.s);
+    const h = P.ix.nodes[a.node].h + CURB - 0.05;
+    // 腕は、進入してくる車線の上まで伸ばす
+    const lat = ((x - q.x) * q.lx + (z - q.z) * q.lz) * (a.end ? 1 : -1);
+    const lane = profile(e, a.s, q.car);
+    const arm = Math.max(2.4, Math.min(6.5, lat - lane.half + lane.lane * 0.9));
+    signalPole(new Kit(b, P.m, () => h), signals, x, z, a.yaw, arm, a.group);
+    out.push(circle(x, z, 0.14, '信号機の柱'));
+    b.finish(root);
+  }
+  return out;
+}
