@@ -14,8 +14,8 @@ interface Mood {
 
 const MOODS: Record<TimeOfDay, Mood> = {
   day: { top: '#3f7fc4', mid: '#8dbbe2', low: '#dce9ee', ground: '#8f9a86', cloud: '#ffffff', cloudAlpha: 0.75, sun: 0xfff1da, sunPower: 3.0, sky: 0xbcd6f0, bounce: 0x8d8a78, ambient: 1.25, fog: 0xcfdde4, exposure: 0.95, elevation: 48, azimuth: 35 },
-  evening: { top: '#3c4a7c', mid: '#c98a86', low: '#ffc48a', ground: '#6f6257', cloud: '#ffb59a', cloudAlpha: 0.7, sun: 0xffa663, sunPower: 2.4, sky: 0xb99bb0, bounce: 0x7a6250, ambient: 0.95, fog: 0xd9aa92, exposure: 0.95, elevation: 13, azimuth: 70 },
-  night: { top: '#060b18', mid: '#0d1629', low: '#1c2740', ground: '#10141c', cloud: '#26314a', cloudAlpha: 0.5, sun: 0x8fa9d8, sunPower: 0.28, sky: 0x2a3a5c, bounce: 0x141418, ambient: 0.55, fog: 0x121a2b, exposure: 1.1, elevation: 40, azimuth: -60 },
+  evening: { top: '#3c4a7c', mid: '#c2a099', low: '#ffd2a0', ground: '#6f6257', cloud: '#ffb59a', cloudAlpha: 0.7, sun: 0xffc08a, sunPower: 2.5, sky: 0xaeb0cc, bounce: 0x7d7468, ambient: 1.15, fog: 0xd9aa92, exposure: 0.95, elevation: 13, azimuth: 70 },
+  night: { top: '#060b18', mid: '#0d1629', low: '#1c2740', ground: '#10141c', cloud: '#26314a', cloudAlpha: 0.5, sun: 0x8fa9d8, sunPower: 0.28, sky: 0x3a4a6c, bounce: 0x2a2826, ambient: 1.9, fog: 0x121a2b, exposure: 1.1, elevation: 40, azimuth: -60 },
 };
 const RAIN: Partial<Record<TimeOfDay, Partial<Mood>>> = {
   day: { top: '#76828c', mid: '#98a3aa', low: '#b9c1c4', cloud: '#7f8a92', sunPower: 0.7, sun: 0xdfe6ea, ambient: 1.5, fog: 0xaab4b9 },
@@ -109,7 +109,8 @@ export class Environment {
     this.dome.material.map?.dispose();
     this.dome.material.map = tex;
     this.dome.material.needsUpdate = true;
-    this.dome.scale.setScalar(far * 0.92);
+    // 最初に描いて奥行きを書かないので、小さくても必ず背景になる（遠くを切ったミラーにも映る）
+    this.dome.scale.setScalar(60);
 
     const el = (m.elevation * Math.PI) / 180;
     const az = (m.azimuth * Math.PI) / 180;
@@ -161,7 +162,7 @@ export class Environment {
       g.fillStyle = gr;
       g.fillRect(0, 0, 128, 128);
     });
-    const geo = new PlaneGeometry(17, 17).rotateX(-Math.PI / 2);
+    const geo = new PlaneGeometry(23, 23).rotateX(-Math.PI / 2);
     const m = new MeshBasicMaterial({ map: tex, transparent: true, blending: AdditiveBlending, depthWrite: false, opacity: 0.3, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
     this.pools = new InstancedMesh(geo, m, lamps.length);
     const M = new Matrix4();
@@ -169,6 +170,7 @@ export class Environment {
     this.pools.frustumCulled = false;
     this.pools.renderOrder = 3;
     this.pools.visible = this.night > 0.6;
+    additive(this.pools, 1);
     this.scene.add(this.pools);
   }
 
@@ -224,4 +226,10 @@ export class Environment {
     }
     a.needsUpdate = true;
   }
+}
+
+/** 足し合わせて光らせる板の明るさを、画面とミラー（色の扱いが違う）でそろえる */
+export function additive(m: Mesh, opacity: number) {
+  const x = m.material as MeshBasicMaterial;
+  m.onBeforeRender = (r) => { x.opacity = r.getRenderTarget() ? opacity * 0.15 : opacity; };
 }

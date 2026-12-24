@@ -192,6 +192,12 @@ export class Materials {
       const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
       x.emissiveIntensity = 0.12 + this.night * 0.35;
       x.userData.sign = true;
+      // 裏から見たら、文字のない灰色の板にする
+      x.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <map_fragment>', '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.32, 0.33, 0.34);')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (!gl_FrontFacing) totalEmissiveRadiance = vec3(0.0);');
+      };
       m = this.own(x);
       this.signs.set(key, m);
     }

@@ -81,7 +81,7 @@ export interface CarSpec {
 export const CARS: CarSpec[] = [
   {
     id: 'compact',
-    name: 'コンパクトカー',
+    name: 'コンパクト',
     note: '小さめで扱いやすい、最初の1台',
     length: 3.94, width: 1.695, height: 1.5, wheelbase: 2.55, trackF: 1.48, trackR: 1.475,
     frontOverhang: 0.8, clearance: 0.15,
