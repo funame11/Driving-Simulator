@@ -307,6 +307,20 @@ export function buildCity(m: Materials): World {
   root.add(signals.buildMesh());
   return {
     id: 'city', name: '市街地', root, detail, colliders, stalls: [], lanes: net, signals, traffic: 30, far: 520, lamps,
+    map: {
+      north: 0,
+      roads: [
+        ...X.map((x) => ({ name: x ? '' : '南北の大通り', x: Z.map(() => x), z: Z, w: half(x) * 2, big: !x })),
+        ...Z.map((z) => ({ name: z ? '' : '東西の大通り', x: X, z: X.map(() => z), w: half(z) * 2, big: !z })),
+      ],
+      signals: nodes.filter((n) => n.kind === 'signal').map((n) => ({ x: n.x, z: n.z, name: '' })),
+      places: [
+        ['大通りの交差点', 0, 0], ['大通りの北の端', 0, -180], ['大通りの南の端', 0, 180], ['大通りの東の端', 220, 0], ['大通りの西の端', -220, 0],
+        ['街の北東の角', 220, -180], ['街の南東の角', 220, 180], ['街の南西の角', -220, 180], ['街の北西の角', -220, -180],
+      ].map(([name, x, z]) => ({ name: name as string, x: x as number, z: z as number, r: 20, main: true })),
+      houses: colliders.filter((c) => c.label === '建物'),
+      credit: '',
+    },
     ground: {
       height: (x, z) => CURB * smooth(0, 0.15, inside(x, z)),
       surface: (x, z) => (inside(x, z) > 0.2 ? WALK : ROAD),

@@ -10,6 +10,7 @@ import { buildLanes, kindOf, lateral, onWay, SIGNALS, WAYS, type Way } from './g
 import { Kit, WHITE, YELLOW } from './kit';
 import { rng, type Materials } from './materials';
 import { roadMap } from './ginza-ground';
+import { ginzaMap } from './ginza-map';
 import { signalPole } from './roadside';
 import { leftOf, smooth, type World } from './types';
 
@@ -360,6 +361,7 @@ export function buildGinza(m: Materials, data: GinzaData): World {
   const roads = WAYS.map((w) => ({ w, t: w.tracks[Math.floor(w.tracks.length / 2)] }));
   return {
     id: 'ginza', name: '銀座', root, colliders, stalls: [], lanes: net, signals, traffic: 42, far: 620, lamps,
+    map: ginzaMap(data, [...map.roads, ...map.isles]),
     ground: { height, surface: (x, z) => (walk(x, z) > 0.2 ? WALK : ROAD) },
     limitAt: (x, z) => {
       let best = 9;

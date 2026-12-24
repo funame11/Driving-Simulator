@@ -4,17 +4,22 @@ import { Sound } from './audio';
 import { Controls, type Action } from './input/controls';
 import type { Gear } from './physics/powertrain';
 import { LESSONS, lessonAt } from './lessons';
+import { Navigator } from './nav/navigator';
+import { onRoad } from './nav/town';
 import { AutoQuality, guessQuality } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
 import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
+import { Chart } from './ui/chart';
 import { h } from './ui/dom';
 import { Hud, type Step } from './ui/hud';
 import type { Change } from './ui/form';
+import { MapScreen } from './ui/map';
 import { Menu } from './ui/menu';
 import { Pause } from './ui/pause';
 import { Result } from './ui/result';
 import { TouchPad } from './ui/touch';
+import { Voice } from './voice';
 import { Adviser, type StallPose } from './world/stall';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
@@ -31,7 +36,7 @@ function begin() {
   let quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
 
   let running = false; // 運転中
-  let stage: 'start' | 'drive' | 'pause' | 'result' = 'start';
+  let stage: 'start' | 'drive' | 'pause' | 'result' | 'map' = 'start';
   let guided = false; // 発進までの案内が終わった
   let log = new DriveLog();
   let aim: StallPose | null = null; // バックで入れようとしている枠
@@ -49,16 +54,29 @@ function begin() {
   let mirrorsOn = s.sideMirrors;
   let limit: number | null = null;
   let hudT = 0;
+  // 地図とナビ。地図のある場所でだけ使う
+  const voice = new Voice();
+  let nav: Navigator | null = null;
+  let chart: Chart | null = null;
+  let mapFrom: 'start' | 'drive' = 'drive';
+  let road = '';
+  let miniT = 0;
+  let roadT = 0;
   controls.device = coarse ? 'touch' : 'key';
 
   const hud = new Hud(controls, (id) => act(id as Action));
   const pad = new TouchPad(controls, () => session.vehicle);
-  const menu = new Menu(s, { change, start, fullscreen, closeSettings, done: (p, spot) => !!records.get(p, spot) }, coarse);
+  const menu = new Menu(s, { change, start, fullscreen, closeSettings, map: openMap, done: (p, spot) => !!records.get(p, spot) }, coarse);
   const paused = new Pause(s, { change, resume, restart, lessons, settings });
   const result = new Result({ again: restart, next: nextLesson, lessons, resume });
+  const atlas = new MapScreen({
+    close: closeMap,
+    begin: (p) => { voice.wake(); nav!.begin(p); goal(); closeMap(); },
+    stop: () => { nav!.stop(); voice.stop(); goal(); },
+  });
   if (escaped) menu.notice(escaped);
   const loading = h('div', { class: 'loading first', role: 'status' }, '読み込んでいます');
-  ui.append(hud.root, pad.root, menu.root, paused.root, result.root, loading);
+  ui.append(hud.root, pad.root, menu.root, paused.root, result.root, atlas.root, loading);
   document.body.dataset.off = '';
 
   // ---- 読み込み ----
@@ -83,6 +101,7 @@ function begin() {
     if (heavy(s.place)) markGinza('try');
     try {
       await session.loadWorld(s, keep);
+      survey(keep);
     } catch (e) {
       await fallback(e);
     }
@@ -96,9 +115,75 @@ function begin() {
     s.spawn = 0;
     saveSettings(s);
     await session.loadWorld(s);
+    survey();
     cold();
     go('start');
     menu.notice(place === 'route' ? '足立〜野田の街のデータを取り寄せられませんでした。通信できる場所で、もう一度選んでください。' : 'この端末では銀座を読み込めませんでした。教習所に切り替えました。');
+  }
+
+  /** 場所を作ったら、地図とナビをその街のものにする。keep なら、目的地はそのまま */
+  function survey(keep = false) {
+    const { map, lanes } = session.world;
+    const place = keep ? nav?.place : null;
+    nav = map && lanes ? new Navigator(lanes, map) : null;
+    chart = map ? new Chart(map) : null;
+    hud.mini.chart = chart;
+    session.carMap = chart && ((g, w, hh) => hud.mini.copy(g, w, hh, marks()));
+    road = '';
+    if (nav && place) {
+      const { x, z, yaw } = session.here;
+      nav.begin(nav.preview(place, x, z, yaw));
+    }
+    goal();
+  }
+
+  /** 目的地が変わったことを、画面に伝える */
+  function goal() {
+    menu.setGoal(!!nav, nav?.place?.name);
+    hud.mini.show(!!nav, !s.miniMap);
+    hud.setNav(null, touch);
+  }
+
+  const marks = () => ({ me: session.here, path: nav?.path, at: nav?.at, goal: nav?.place });
+
+  function openMap() {
+    if (!nav || !chart || (stage !== 'start' && stage !== 'drive')) return;
+    mapFrom = stage;
+    go('map');
+    atlas.show(nav, chart, session.here, session.env.night > 0.5, mapFrom === 'drive');
+  }
+
+  function closeMap() {
+    atlas.hide();
+    go(mapFrom);
+  }
+
+  /** 道順にそって案内する */
+  function guide(dt: number, quiet: boolean) {
+    if (!nav) return;
+    const { x, z, yaw } = session.here;
+    const v = session.vehicle;
+    for (const n of nav.update(dt, x, z, yaw, v.speed, controls.blinker)) {
+      if (n.kind === 'arrive') {
+        hud.say('目的地に着きました', 4);
+        goal();
+      } else if (n.kind === 'reroute') hud.say('新しい道順で案内します');
+      if (n.voice && s.voice) {
+        sound.guide();
+        voice.say(n.voice);
+      }
+    }
+    hud.setNav(quiet ? null : nav.now, touch);
+    miniT -= dt;
+    roadT -= dt;
+    if (roadT <= 0) {
+      roadT = 1;
+      road = onRoad(nav.map, x, z, 14, true)?.road.name ?? session.world.name;
+    }
+    if (miniT <= 0) {
+      miniT = 0.1;
+      hud.mini.draw(marks(), v.kmh, nav.now, road, session.env.night > 0.5);
+    }
   }
 
   /** 出発位置へ移る。走りながら読み込む場所では、そのまわりの街がそろうのを待ってから移る */
@@ -120,6 +205,7 @@ function begin() {
     log = new DriveLog();
     aim = null;
     adviser.clear();
+    nav?.reset();
     reviewed = false;
     looked = { left: false, right: false };
     controls.belt = s.ready;
@@ -148,6 +234,9 @@ function begin() {
     else if (kind === 'mirror') session.applyMirrors(s);
     session.fov = s.fov;
     sound.setVolume(s.volume);
+    voice.volume = s.volume;
+    voice.on = s.voice;
+    hud.mini.show(!!nav, !s.miniMap);
     session.vehicle.autoCenter = s.autoCenter;
     session.vehicle.electronicAids = s.aids;
     mirrorsOn = s.sideMirrors;
@@ -164,10 +253,11 @@ function begin() {
     controls.enabled = running;
     if (!running) {
       controls.releaseAll();
+      voice.stop();
       pad.release();
     }
     sound.mute(!running);
-    session.mode = to === 'start' ? 'menu' : to === 'result' ? 'result' : view;
+    session.mode = to === 'start' || (to === 'map' && mapFrom === 'start') ? 'menu' : to === 'result' ? 'result' : view;
     if (running) delete document.body.dataset.off;
     else document.body.dataset.off = '';
     hud.toggleTools(false);
@@ -260,6 +350,7 @@ function begin() {
     log = new DriveLog();
     aim = null;
     adviser.clear();
+    nav?.reset();
     reviewed = false;
     hud.say('出発位置に戻りました');
   }
@@ -274,7 +365,8 @@ function begin() {
   let view: 'cockpit' | 'chase' | 'top' = 'cockpit';
   function act(a: Action) {
     if (a === 'menu') {
-      if (running) pause();
+      if (stage === 'map') closeMap();
+      else if (running) pause();
       else if (menu.back()) return;
       else if (stage === 'pause' || stage === 'result') resume();
       return;
@@ -327,6 +419,7 @@ function begin() {
         break;
       case 'reset': backToStart(); break;
       case 'tools': hud.toggleTools(); break;
+      case 'map': openMap(); break;
       default: {
         const why = v.tryShift(a as Gear);
         if (why) {
@@ -528,6 +621,11 @@ function begin() {
   function frame(now: number) {
     requestAnimationFrame(frame);
     if (!session.world || !loading.hidden) return;
+    // 大きい地図を見ているあいだは、景色が隠れているので描かない
+    if (stage === 'map') {
+      last = 0;
+      return;
+    }
     const raw = last ? (now - last) / 1000 : 1 / 60;
     last = now;
     const change = quality.sample(raw);
@@ -563,7 +661,7 @@ function begin() {
     }, `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`);
     if (stage === 'result' && shownAt) result.place(shownAt, v.spec.length, (x, z) => session.project(x, z));
     if (!running) return;
-    if (session.waiting) hud.say('この先の街を読み込んでいます', 0.5);
+    if (session.waiting) hud.say('この先の街を読み込んでいます', 0.5, true);
     sound.update(v, { horn: controls.honking, rain: session.env.wet, inside: view === 'cockpit' });
     if ((controls.device === 'touch') !== touch) layout();
     watch(dt);
@@ -578,7 +676,9 @@ function begin() {
       if (aim) adviser.update(stepT, aim, v.spec, v.steerAngle, v.limits.ratio, v.limits.maxWheelAngle);
       else adviser.clear();
       if (aim && log.moved > 1) guided = true;
-      hud.setStep(nextStep() ?? parkStep(), touch, looked);
+      const step = nextStep() ?? parkStep();
+      hud.setStep(step, touch, looked);
+      guide(stepT, !!step);
       hud.setPark(aim, session);
       still = Math.abs(v.kmh) < 0.3 ? still + stepT : 0;
       const parked = still > 0.6 && (v.power.gear === 'P' || v.power.gear === 'R' || v.input.parkingBrake || controls.brake > 0.1);
@@ -591,10 +691,12 @@ function begin() {
     }
   }
 
-  if (import.meta.env.DEV) Object.assign(window, { sim: { sound, session, controls, s, hud, act, start, pause, restart, change, quality: () => quality, tick, layout, get running() { return running; } } });
+  if (import.meta.env.DEV) Object.assign(window, { sim: { sound, session, controls, s, hud, act, start, pause, restart, change, quality: () => quality, tick, layout, get nav() { return nav; }, atlas, get running() { return running; } } });
 
   session.setQuality(quality.level);
   session.fov = s.fov;
+  voice.volume = s.volume;
+  voice.on = s.voice;
   void busy(async () => {
     if (!session.world) await world();
     cold();

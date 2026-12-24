@@ -40,6 +40,8 @@ export class Interior {
   private screen: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private idleScreen: CanvasTexture;
   private idleCtx: CanvasRenderingContext2D;
+  /** 画面の地図を、次に描き直すまでの時間 */
+  private mapT = 0;
   private idleKey = '';
   private wiperPhase = 0;
   private drops: { tex: CanvasTexture; g: CanvasRenderingContext2D; mesh: Mesh; acc: number } | null = null;
@@ -459,7 +461,7 @@ export class Interior {
     m.needsUpdate = true;
   }
 
-  update(dt: number, s: { steer: number; blinker: number; gear: string; wiper: number; rain: boolean; speed: number; power: boolean; camera: Texture | null; place: string; clock: string }) {
+  update(dt: number, s: { steer: number; blinker: number; gear: string; wiper: number; rain: boolean; speed: number; power: boolean; camera: Texture | null; place: string; clock: string; map: ((g: CanvasRenderingContext2D, w: number, h: number) => void) | null }) {
     this.wheel.rotation.z = s.steer;
     this.stalk.rotation.z += (s.blinker * 0.16 - this.stalk.rotation.z) * Math.min(1, dt * 18);
     const step = { P: -0.3, R: -0.1, N: 0.08, D: 0.26 }[s.gear] ?? 0;
@@ -487,7 +489,15 @@ export class Interior {
       m.toneMapped = want !== this.idleScreen;
       m.needsUpdate = true;
     }
-    if (want === this.idleScreen) {
+    if (want === this.idleScreen && s.power && s.map) {
+      this.mapT -= dt;
+      if (this.mapT <= 0) {
+        this.mapT = 0.2;
+        this.idleKey = '';
+        s.map(this.idleCtx, 384, 224);
+        this.idleScreen.needsUpdate = true;
+      }
+    } else if (want === this.idleScreen) {
       const key = `${s.power}${s.clock}${s.place}`;
       if (key !== this.idleKey) {
         this.idleKey = key;
