@@ -282,6 +282,7 @@ def local(ij):
     for k in('R','walk','deck','under','shade'):o[k]=S['_'+k].get(ij,Polygon())
     o['B']=[b for a in(-1,0,1) for q in(-1,0,1) for b in S['_B'].get((i+a,j+q),())]
     for k in('park','solar'):o[k]=[p for p in S[k] if p.intersects(c)]
+    o['mid']=[(e['line'],float(e['car'].min())/2-.4) for e in S['E'] if e['line'].intersects(c)]
     w=[(p,l) for p,l in zip(S['W'],S['H']['wl']) if p.intersects(c)];o['W']=[p.intersection(c) for p,_ in w];o['H']={**S['H'],'wl':[l for _,l in w]};return o
 def tile(ij):
     S=local(ij);i,j=ij;ox,oz=i*TILE,j*TILE;cell=box(ox,oz,ox+TILE,oz+TILE);H=S['H'];rnd=np.random.default_rng(abs(i*7919+j*104729)+5)
@@ -338,7 +339,6 @@ def tile(ij):
             r=rad*rnd.uniform(.85,1.2);cv2.circle(occ,(int(x),int(y)),int(r*k*1.75),1,-1);c=im[max(0,y-2):y+3,max(0,x-2):x+3].reshape(-1,3).mean(0);tr.append([x/k*100,y/k*100,r*20,min(255,c[1]),min(3,dt[y,x])*40])
     o['tree']=np.int16(np.array(tr).ravel()) if tr else np.zeros(0,np.int16)
     # 塀・生け垣・柵
-    mid=[(e['line'],float(e['car'].min())/2-.4) for e in S['E'] if e['line'].distance(cell)<9]
     fe=[];ed=S['R'].boundary.intersection(cell);bt=[b for b in S['B'] if b['g'].distance(cell)<14 and b['kind'] in(0,3)];st=STRtree([b['g'] for b in bt]) if bt else None;wu=unary_union([p.intersection(cell.buffer(12)) for p,_ in wat]) if wat else Polygon();pu=unary_union([p for p in S['park'] if p.intersects(cell.buffer(3))]) if S['park'] else Polygon();Rb=S['R'].intersection(cell.buffer(6));shapely.prepare(Rb);shapely.prepare(S['deck'])
     for l in getattr(ed,'geoms',[ed]):
         if l.geom_type!='LineString' or l.length<2:continue
@@ -348,7 +348,7 @@ def tile(ij):
             if d<.8:continue
             nn=np.array([u[1],-u[0]])/d;c=(A+B)/2
             if Rb.contains(Point(c+nn*.5)):nn=-nn
-            if Rb.contains(Point(c+nn*.5)) or S['deck'].intersects(Point(c)) or any(l.distance(Point(c))<w_ for l,w_ in mid):continue      # 道の切れ目は、ふさがない
+            if Rb.contains(Point(c+nn*.5)) or S['deck'].intersects(Point(c)) or any(l.distance(Point(c))<w_ for l,w_ in S['mid']):continue      # 道の切れ目は、ふさがない
             kind=0;p=Point(c)
             if not wu.is_empty and wu.distance(p)<7:kind=4
             elif st is not None and pu.distance(p)>1.5:
