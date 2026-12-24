@@ -279,7 +279,7 @@ function begin() {
       bottom = m + hh;
     }
     let bk = 0;
-    if (running && session.vehicle.power.gear === 'R' && session.vehicle.power.engine !== 'off' && (touch || view !== 'cockpit')) {
+    if (running && session.vehicle.power.gear === 'R' && session.vehicle.power.engine !== 'off' && (touch || view !== 'cockpit' || W < 1000 || H < 600)) {
       const w = touch ? (tall ? W * 0.62 : Math.min(260, W * 0.31)) : Math.min(380, W * 0.3);
       const hh = (w * 187) / 320;
       const y = st + (touch ? (tall ? Math.max(bottom + 66, 74) : 60) : 12);
@@ -410,7 +410,7 @@ function begin() {
     }
   }
 
-  if (import.meta.env.DEV) Object.assign(window, { sim: { session, controls, s, hud, act, start, pause, restart, change, quality: () => quality, tick, layout, get running() { return running; } } });
+  if (import.meta.env.DEV) Object.assign(window, { sim: { sound, session, controls, s, hud, act, start, pause, restart, change, quality: () => quality, tick, layout, get running() { return running; } } });
 
   session.setQuality(quality.level);
   session.fov = s.fov;

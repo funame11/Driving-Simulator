@@ -88,7 +88,7 @@ export class Menu {
           this.toggle('aids', '横滑り防止などの安全装置を使う', 'light')),
         h('details', { class: 'sec' }, h('summary', {}, '操作のしかた'), this.help),
       ),
-      h('div', { class: 'foot' }, this.startBtn, h('div', { class: 'subs' }, this.again, touch ? full : null)),
+      h('div', { class: 'foot' }, this.startBtn, h('div', { class: 'subs' }, this.again, touch && document.fullscreenEnabled ? full : null)),
     );
     this.setTouch(touch);
     this.syncCar();
@@ -157,7 +157,7 @@ export class Menu {
     this.root.hidden = !on;
     this.startBtn.textContent = paused ? '運転にもどる' : '運転をはじめる';
     this.again.hidden = !paused;
-    if (on) this.startBtn.focus({ preventScroll: true });
+    if (on && paused) this.startBtn.focus({ preventScroll: true });
   }
 
   setTouch(touch: boolean) {

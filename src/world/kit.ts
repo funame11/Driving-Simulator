@@ -1,6 +1,6 @@
 import { IcosahedronGeometry, Matrix4, Quaternion, Vector3 } from 'three';
 import type { Builder, P3 } from './builder';
-import { canvasTexture, mat, rng, type Materials } from './materials';
+import { canvasTexture, getQuality, mat, rng, type Materials } from './materials';
 
 export const WHITE = 0xf1f1ec;
 export const YELLOW = 0xe9ab1c;
@@ -153,19 +153,31 @@ export class Kit {
   }
 
   private leaf = [new IcosahedronGeometry(1, 0), new IcosahedronGeometry(1, 1)];
-  tree(x: number, z: number, size: number, r: () => number, kind: 'round' | 'cedar' = 'round') {
+  tree(x: number, z: number, size: number, rand: () => number, kind: 'round' | 'cedar' = 'round') {
     const y = this.h(x, z) - 0.1;
     const M = new Matrix4();
     const Q = new Quaternion();
     if (kind === 'cedar') {
-      const c = [0x2f4a33, 0x35533a, 0x2a4230][(r() * 3) | 0];
+      const c = [0x2f4a33, 0x35533a, 0x2a4230][(rand() * 3) | 0];
       this.b.pole(this.m.solid, x, y, z, 0.16 * size, 1.6 * size, 0x5b4a3a, 0.13 * size, 5);
       this.b.pole(this.m.foliage, x, y + 1.1 * size, z, 1.45 * size, 3.2 * size, c, 0.55 * size, 6);
       this.b.pole(this.m.foliage, x, y + 3.2 * size, z, 1.05 * size, 3.6 * size, c, 0.02, 6);
       return;
     }
+    // 木ごとの乱数を使い、画質が変わっても街並みの配置が変わらないようにする
+    const r = rng(Math.round(Math.abs(x * 73.1 + z * 31.7) * 10) + 1);
     const cs = [0x55773c, 0x4c6c36, 0x638545, 0x5a7a3a];
     this.b.pole(this.m.solid, x, y, z, 0.13 * size, 2.3 * size, 0x6a5642, 0.09 * size, 5);
+    if (getQuality() !== 'low') {
+      const c = cs[(r() * cs.length) | 0];
+      for (let i = 0; i < 4; i++) {
+        const s = size * (0.72 + r() * 0.4) * (i === 3 ? 0.85 : 1);
+        const a = (i / 3) * Math.PI * 2 + r();
+        const off = i === 3 ? 0.1 : 0.62;
+        this.leafBall([x + Math.cos(a) * off * size, y + size * (i === 3 ? 3.75 : 2.55 + r() * 0.55), z + Math.sin(a) * off * size], s, [x, y + size * 2.6, z], c, r);
+      }
+      return;
+    }
     for (let i = 0; i < 3; i++) {
       const s = size * (0.85 + r() * 0.5);
       Q.setFromAxisAngle(new Vector3(r(), r(), r()).normalize(), r() * 6);
@@ -174,9 +186,47 @@ export class Kit {
     }
   }
 
-  shrub(x: number, z: number, s: number, r: () => number) {
-    const M = new Matrix4().compose(new Vector3(x, this.h(x, z) + s * 0.35, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), r() * 6), new Vector3(s, s * 0.7, s));
-    this.b.geo(this.m.foliage, this.leaf[0], M, [0x4f6f38, 0x5b7c41][(r() * 2) | 0]);
+  /** 葉のかたまり。暗い芯のまわりに、葉の絵の板を並べる */
+  private leafBall(o: P3, s: number, center: P3, color: number, r: () => number, cards = 13) {
+    const M = new Matrix4().compose(new Vector3(...o), new Quaternion().setFromAxisAngle(new Vector3(r(), 1, r()).normalize(), r() * 6), new Vector3(s * 0.8, s * 0.68, s * 0.8));
+    this.b.geo(this.m.foliage, this.leaf[0], M, mix(color, 0x1f2a16, 0.55));
+    const n = new Vector3();
+    const u = new Vector3();
+    const v = new Vector3();
+    const out = new Vector3();
+    for (let i = 0; i < cards; i++) {
+      // 球の表面にほぼ均等に並べる
+      const h = 1 - (2 * (i + 0.5)) / cards;
+      const a = i * 2.39996 + r() * 0.7;
+      const q = Math.sqrt(1 - h * h);
+      n.set(Math.cos(a) * q, h, Math.sin(a) * q);
+      const px = o[0] + n.x * s * 0.74;
+      const py = o[1] + n.y * s * 0.62;
+      const pz = o[2] + n.z * s * 0.74;
+      out.set(px - center[0], (py - center[1]) * 0.9 + 0.35 * s, pz - center[2]).normalize();
+      n.x += (r() - 0.5) * 0.9;
+      n.y += (r() - 0.5) * 0.9;
+      n.z += (r() - 0.5) * 0.9;
+      n.normalize();
+      u.set(r() - 0.5, r() - 0.5, r() - 0.5).cross(n).normalize();
+      v.copy(n).cross(u);
+      const w = s * (0.78 + r() * 0.3);
+      const at = (a1: number, b1: number): P3 => [px + (u.x * a1 + v.x * b1) * w, py + (u.y * a1 + v.y * b1) * w, pz + (u.z * a1 + v.z * b1) * w];
+      const shade = 0.72 + 0.5 * Math.max(0, Math.min(1, (py - center[1]) / (s * 2.2) + 0.45)) + (r() - 0.5) * 0.12;
+      this.b.poly(this.m.leaves, [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], { color: scaleColor(color, shade), uvs: [[0, 0], [1, 0], [1, 1], [0, 1]], normal: [out.x, out.y, out.z], receive: false });
+    }
+  }
+
+  shrub(x: number, z: number, s: number, rand: () => number) {
+    const pick = [0x4f6f38, 0x5b7c41][(rand() * 2) | 0];
+    const turn = rand() * 6;
+    if (getQuality() !== 'low') {
+      const y = this.h(x, z);
+      this.leafBall([x, y + s * 0.42, z], s * 0.8, [x, y, z], pick, rng(Math.round(Math.abs(x * 73.1 + z * 31.7) * 10) + 1), 9);
+      return;
+    }
+    const M = new Matrix4().compose(new Vector3(x, this.h(x, z) + s * 0.35, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), turn), new Vector3(s, s * 0.7, s));
+    this.b.geo(this.m.foliage, this.leaf[0], M, pick);
   }
 
   /** 電柱 */
@@ -400,3 +450,12 @@ export function building(k: Kit, x: number, z: number, w: number, d: number, flo
     if (floors >= 4) k.b.box(k.m.solid, x + (r() - 0.5) * w * 0.4, y + h + 0.5, z + (r() - 0.5) * d * 0.3, 2.8, 2.2, 2.4, { rot, color: 0xa7a8a4 });
   }
 }
+
+const mix = (a: number, b: number, t: number) => {
+  const f = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t) << s;
+  return f(16) | f(8) | f(0);
+};
+const scaleColor = (c: number, k: number) => {
+  const f = (s: number) => Math.min(255, Math.round(((c >> s) & 255) * k)) << s;
+  return f(16) | f(8) | f(0);
+};

@@ -1,5 +1,5 @@
 import {
-  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace,
+  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, ShaderChunk, SRGBColorSpace,
   type Material, type Side, type Texture,
 } from 'three';
 
@@ -91,6 +91,8 @@ export class Materials {
   /** 色を頂点に持たせた、一般的な部品用 */
   readonly solid;
   readonly foliage;
+  /** 葉の束の絵を貼った板 */
+  readonly leaves;
   /** 起伏のある地面（色むらを頂点に持つ） */
   readonly terrain;
   readonly glass;
@@ -126,6 +128,23 @@ export class Materials {
     this.solid = this.own(mat({ vertexColors: true, rough: 0.8 }));
     this.terrain = this.own(mat({ map: grassTex, vertexColors: true, rough: 1 }));
     this.foliage = this.own(mat({ vertexColors: true, rough: 1 }));
+    const leafTex = canvasTexture(256, 256, (g) => {
+      const r = rng(17);
+      for (let i = 0; i < 420; i++) {
+        const a = r() * Math.PI * 2;
+        const d = Math.sqrt(r()) * 104 * (0.72 + 0.28 * Math.abs(Math.sin(a * 2.5 + 1)));
+        const v = Math.round(150 + r() * 105 - (d / 104) * 10);
+        g.fillStyle = `rgb(${v - 12 + r() * 20},${v},${v - 34})`;
+        g.beginPath();
+        g.ellipse(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 6 + r() * 7, 3.5 + r() * 3.5, r() * 3.2, 0, 7);
+        g.fill();
+      }
+    });
+    this.leaves = this.own(mat({ map: leafTex, vertexColors: true, rough: 1, alphaTest: 0.4, side: DoubleSide }));
+    // 板の向きではなく、木の丸みに沿った向きで明るさを決める
+    this.leaves.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+    };
     this.glass = this.own(mat({ color: 0x9fc0cc, rough: 0.12, metal: 0.4 }));
     this.glow = this.own(new MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
   }

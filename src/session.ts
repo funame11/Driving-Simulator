@@ -15,7 +15,8 @@ import { Materials, setMaterialQuality, type Quality } from './world/materials';
 import { buildParking } from './world/parking';
 import { buildSchool } from './world/school';
 import { buildSuburb } from './world/suburb';
-import type { Stall, World } from './world/types';
+import { measureStall, type StallResult } from './world/stall';
+import type { World } from './world/types';
 
 export type CameraMode = 'cockpit' | 'chase' | 'top' | 'menu';
 const BUILD: Record<string, (m: Materials) => World> = { school: buildSchool, parking: buildParking, city: buildCity, suburb: buildSuburb };
@@ -37,15 +38,6 @@ export interface Drive {
   wiper: number;
   belt: boolean;
   look: Look;
-}
-
-export interface StallResult {
-  /** 枠の向きに対する傾き [度] */
-  tilt: number;
-  /** 左右のすき間 [m]（枠線の中心まで。マイナスははみ出し） */
-  left: number;
-  right: number;
-  inside: boolean;
 }
 
 /** 場所・車・交通・カメラ・描画をまとめて動かす */
@@ -353,7 +345,7 @@ export class Session {
         const z = this.at.z + Math.cos(a) * r;
         cam.position.set(x, Math.max(this.at.y + 1.5, this.world.ground.height(x, z) + 1), z);
         cam.lookAt(this.at.x, this.at.y + 0.72, this.at.z);
-        cam.fov = fit(40, 34);
+        cam.fov = fit(40, 44);
       }
     }
     const [ox, oy] = this.mode === 'menu' ? this.menuShift : [0, this.mode === 'top' ? 0 : this.raise];
@@ -410,30 +402,7 @@ export class Session {
 
   /** 駐車枠に入っていれば、枠に対する位置を測る */
   measureStall(): StallResult | null {
-    const v = this.vehicle;
     const f = this.car.frame;
-    const mid = f.z(f.L / 2);
-    const cx = this.at.x + Math.sin(v.yaw) * mid;
-    const cz = this.at.z + Math.cos(v.yaw) * mid;
-    let best: Stall | null = null;
-    let bd = 2;
-    for (const s of this.world.stalls) {
-      const d = Math.hypot(s.x - cx, s.z - cz);
-      if (d < bd) [best, bd] = [s, d];
-    }
-    if (!best) return null;
-    let a = v.yaw - best.yaw;
-    a = Math.atan2(Math.sin(a * 2), Math.cos(a * 2)) / 2; // 前向き・後ろ向きのどちらでもよい
-    if (Math.abs(a) > 0.6) return null;
-    // 運転者から見た右方向へのずれを、枠の幅方向で測る
-    const flip = Math.cos(v.yaw - best.yaw) >= 0 ? 1 : -1;
-    const sx = Math.cos(best.yaw) * flip;
-    const sz = -Math.sin(best.yaw) * flip;
-    const off = (cx - best.x) * sx + (cz - best.z) * sz;
-    const half = (v.spec.width / 2) * Math.cos(a) + (v.spec.length / 2) * Math.abs(Math.sin(a));
-    const left = best.width / 2 + off - half;
-    const right = best.width / 2 - off - half;
-    const along = Math.abs((cx - best.x) * sz - (cz - best.z) * sx);
-    return { tilt: MathUtils.radToDeg(a), left, right, inside: left > 0 && right > 0 && along + v.spec.length / 2 < best.length / 2 + 0.35 };
+    return measureStall(this.world.stalls, this.vehicle.spec, this.at.x, this.at.z, this.vehicle.yaw, f.z(f.L / 2));
   }
 }

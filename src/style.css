@@ -97,7 +97,7 @@ svg { display: block; }
   .tools .tool { width: auto; height: 48px; }
   .tools .tool svg { width: 20px; height: 20px; }
   .tools .tool kbd { display: none; }
-  .hud > .menu { bottom: calc(72px + var(--b)); }
+  [data-device="key"] .hud > .menu { bottom: auto; top: calc(var(--mh) + 12px + var(--t)); }
 }
 
 /* タッチ操作：横向き */

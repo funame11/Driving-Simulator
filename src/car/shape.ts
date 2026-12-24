@@ -1,4 +1,4 @@
-import { BufferGeometry, CylinderGeometry, ExtrudeGeometry, Matrix4, MeshBasicMaterial, Shape, TorusGeometry, Vector2, Vector3 } from 'three';
+import { BufferGeometry, CylinderGeometry, ExtrudeGeometry, Float32BufferAttribute, Matrix4, MeshBasicMaterial, Shape, TorusGeometry, Vector2, Vector3 } from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarSpec } from '../physics/specs';
 import { Builder, type P3 } from '../world/builder';
@@ -45,6 +45,15 @@ export class BodyFrame {
     const f = Math.max(0, (0.6 - s) / 0.6);
     const r = Math.max(0, (s - this.L + 0.5) / 0.5);
     return 1 - (cab ? 0.05 : 0.13) * f * f - (cab ? 0 : 0.08) * r * r;
+  }
+  /** 前後の面を上から見た丸み。端ほど内側へ引っ込む量 [m]。x は絞る前の左右位置 */
+  bow(s: number, x: number) {
+    const st = this.spec.body.style;
+    const e = (x / this.hw) ** 2;
+    const f = Math.max(0, 1 - s / 0.9);
+    const r = Math.max(0, 1 - (this.L - s) / 0.6);
+    const kf = st === 'truck' ? 0.05 : st === 'box' ? 0.12 : st === 'van' ? 0.16 : 0.21;
+    return e * (kf * f ** 1.3 - (st === 'truck' ? 0 : st === 'box' || st === 'van' ? 0.06 : 0.12) * r);
   }
   /** 窓より上の半幅。高さ y での値 */
   cabinHalf(y: number) {
@@ -102,8 +111,8 @@ function lowerProfile(f: BodyFrame, to?: number): Shape {
 
 const toCar = new Matrix4();
 /** 輪郭（s, 高さ）を車幅方向に押し出し、車の座標へ移す */
-function extrude(shape: Shape, f: BodyFrame, width: number, bevel: number, seg = 3): BufferGeometry {
-  const g = new ExtrudeGeometry(shape, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelOffset: -bevel * 0.8, bevelSegments: seg, curveSegments: 9 });
+function extrude(shape: Shape, f: BodyFrame, width: number, bevel: number, seg = 3, steps = 1): BufferGeometry {
+  const g = new ExtrudeGeometry(shape, { steps, depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelOffset: -bevel * 0.8, bevelSegments: seg, curveSegments: 9 });
   g.translate(0, 0, -(width - bevel * 2) / 2);
   // (X, Y, Z) → (-Z, Y, X)
   toCar.set(0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, f.z0, 0, 0, 0, 1);
@@ -123,15 +132,72 @@ function warp(g: BufferGeometry, fn: (p: Vector3) => void, crease = 0.6) {
   return toCreasedNormals(g, crease);
 }
 
+const tuckAt = (y: number) => (y < 0.4 ? 1 - (0.4 - y) * 0.12 : 1);
+
 /** ボンネットやフェンダーなど、車体下半分 */
 export function lowerBody(f: BodyFrame, to?: number) {
   const { spec } = f;
-  return warp(extrude(lowerProfile(f, to), f, spec.width, 0.085), (p) => {
+  const b = spec.body;
+  return warp(extrude(lowerProfile(f, to), f, spec.width, 0.085, 3, 8), (p) => {
     const s = p.z - f.z0;
-    const tuck = p.y < 0.4 ? 1 - (0.4 - p.y) * 0.12 : 1;
-    // 窓の下からボンネットへ向けて、上の面を少しだけ中高にする
-    p.x *= f.plan(s) * tuck;
-  });
+    const x = p.x;
+    const e = (x / f.hw) ** 2;
+    // ボンネットとトランクの上の面は、中央を少し高くする
+    if (b.style !== 'truck') {
+      if (s < b.cowlS + 0.02) p.y -= 0.05 * e * Math.max(0, Math.min(1, (p.y - b.noseH + 0.12) / 0.12));
+      else if (s > b.rearBaseS) p.y -= 0.03 * e * Math.max(0, Math.min(1, (p.y - b.tailH + 0.12) / 0.12));
+    }
+    p.z += f.bow(s, x);
+    p.x = x * f.plan(s) * tuckAt(p.y);
+  }, 0.75);
+}
+
+/** 車体の前後の面に沿って貼る、薄い部品（ランプ・グリル・継ぎ目など） */
+class Skin {
+  private pts;
+  constructor(private f: BodyFrame, private B: Builder) {
+    this.pts = lowerProfile(f).getPoints(16);
+  }
+  /** 高さ y での、前端または後端の位置 */
+  private hit(y: number, rear: boolean) {
+    let best = rear ? 0 : 9;
+    const p = this.pts;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i];
+      const c = p[(i + 1) % p.length];
+      if ((a.y - y) * (c.y - y) > 0 || a.y === c.y) continue;
+      const s = a.x + ((c.x - a.x) * (y - a.y)) / (c.y - a.y);
+      best = rear ? Math.max(best, s) : Math.min(best, s);
+    }
+    return best;
+  }
+  /** x0〜x1（車幅の半分に対する割合）、下端と上端は割合 0〜1 の関数でも指定できる */
+  add(m: MeshBasicMaterial, rear: boolean, x0: number, x1: number, lo: number | ((t: number) => number), hi: number | ((t: number) => number), out: number, color?: number) {
+    const { f } = this;
+    const nx = Math.max(2, Math.ceil(Math.abs(x1 - x0) * 7));
+    const ny = 3;
+    const pos: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) {
+      const t = i / nx;
+      const l = typeof lo === 'number' ? lo : lo(t);
+      const h = typeof hi === 'number' ? hi : hi(t);
+      const y = l + ((h - l) * j) / ny;
+      const s = this.hit(y, rear);
+      const x = (x0 + (x1 - x0) * t) * f.hw;
+      pos.push(x * f.plan(s) * tuckAt(y), y + out * 0.4, f.z(s) + f.bow(s, x) + (rear ? out : -out));
+      if (i && j) {
+        const k = i * (ny + 1) + j;
+        const q = [k, k - 1, k - ny - 2, k, k - ny - 2, k - ny - 1];
+        idx.push(...((x1 > x0) === rear ? [q[0], q[2], q[1], q[3], q[5], q[4]] : q));
+      }
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    this.B.geo(m, g, I, color);
+  }
 }
 
 const I = new Matrix4();
@@ -142,6 +208,7 @@ export function buildCarShape(spec: CarSpec): CarShape {
   const B = new Builder(1e6);
   const { hw, L } = f;
   const truck = b.style === 'truck';
+  const skin = new Skin(f, B);
   B.geo(PAINT, lowerBody(f), I);
 
   // ---- 窓まわり ----
@@ -220,35 +287,93 @@ export function buildCarShape(spec: CarSpec): CarShape {
     B.box(truck ? TRIM : PAINT, d * (hw + mo), my, f.z(ms), truck ? 0.17 : 0.2, truck ? 0.34 : 0.14, 0.09, { color: truck ? 0x202326 : undefined, bottom: true });
 
     // ---- 灯火 ----
-    const tall = b.style === 'box' || b.style === 'van' || b.style === 'suv';
-    const hx = hw * f.plan(0.1) - 0.22;
-    const hy = truck ? 0.72 : b.noseH - 0.21;
-    B.box(TRIM, d * hx, hy - 0.02, f.z(0.13), 0.42, 0.18, 0.26, { color: 0x1c1f22, bottom: true });
-    B.box(HEAD, d * (hx - 0.03), hy, f.z(0.123), 0.3, 0.13, 0.26, { bottom: true });
     const blink = d < 0 ? LEFT : RIGHT;
-    B.box(blink, d * (hx + 0.155), hy, f.z(0.125), 0.07, 0.12, 0.26, { bottom: true });
+    const tall = b.style === 'box' || b.style === 'van' || b.style === 'suv';
     if (truck) {
+      const hx = hw * f.plan(0.1) - 0.22;
+      B.box(TRIM, d * hx, 0.7, f.z(0.13), 0.42, 0.18, 0.26, { color: 0x1c1f22, bottom: true });
+      B.box(HEAD, d * (hx - 0.03), 0.72, f.z(0.123), 0.3, 0.13, 0.26, { bottom: true });
+      B.box(blink, d * (hx + 0.155), 0.72, f.z(0.125), 0.07, 0.12, 0.26, { bottom: true });
       B.box(TAIL, d * 0.62, 0.52, f.z(L - 0.02), 0.2, 0.12, 0.05, { bottom: true });
       B.box(blink, d * 0.78, 0.52, f.z(L - 0.02), 0.1, 0.12, 0.05, { bottom: true });
       B.box(BACK, d * 0.46, 0.52, f.z(L - 0.02), 0.09, 0.12, 0.05, { bottom: true });
     } else {
-      const tx = hw * f.plan(L - 0.05) - (tall ? 0.1 : 0.2);
-      const ty = b.tailH - (tall ? 0.42 : 0.27);
-      B.box(TAIL, d * tx, ty, f.z(L - 0.12), tall ? 0.16 : 0.34, tall ? 0.3 : 0.14, 0.22, { bottom: true });
-      B.box(blink, d * (tall ? tx : tx - 0.02), ty - (tall ? 0.1 : 0.055), f.z(L - 0.115), tall ? 0.16 : 0.28, tall ? 0.09 : 0.05, 0.22, { bottom: true });
-      B.box(BACK, d * (tx - (tall ? 0.13 : 0.23)), ty, f.z(L - 0.125), 0.1, 0.09, 0.22, { bottom: true });
+      // 前照灯。外側ほど高く、つり上がった形
+      const n = b.noseH;
+      const slim = b.style === 'coupe' || spec.id === 'ev';
+      const x0 = b.style === 'box' ? 0.56 : slim ? 0.5 : 0.52;
+      const lo = (t: number) => n - (slim ? 0.2 : b.style === 'box' ? 0.27 : 0.235) + t * 0.035;
+      const hi = (t: number) => n - (slim ? 0.125 : b.style === 'box' ? 0.09 : 0.105) + t * (slim ? 0.05 : 0.055);
+      const part = (a: number, c: number, g: (t: number) => number, o: number) => (t: number) => g(a + (c - a) * t) + o;
+      const at = (t: number) => d * (x0 + (0.95 - x0) * t);
+      skin.add(TRIM, false, at(-0.03), at(1.02), (t) => lo(t) - 0.014, (t) => hi(t) + 0.012, 0.004, 0x17191b);
+      skin.add(HEAD, false, at(0.03), at(0.74), part(0.03, 0.74, lo, 0.004), part(0.03, 0.74, hi, -0.004), 0.008);
+      skin.add(blink, false, at(0.78), at(0.97), part(0.78, 0.97, lo, 0.004), part(0.78, 0.97, hi, -0.004), 0.008);
+      // 霧灯のくぼみ
+      skin.add(TRIM, false, d * 0.66, d * 0.86, 0.29, 0.38, 0.004, 0x15181a);
+      skin.add(TRIM, false, d * 0.73, d * 0.8, 0.31, 0.36, 0.008, 0xb9bec2);
+      // 尾灯
+      const th = b.tailH;
+      if (tall) {
+        const top = th - 0.05;
+        const y0 = th - (b.style === 'suv' ? 0.3 : 0.46);
+        skin.add(TRIM, true, d * 0.72, d * 0.97, y0 - 0.012, top + 0.01, 0.004, 0x1a1012);
+        const y1 = y0 + (top - y0) * 0.36;
+        const y2 = y0 + (top - y0) * 0.18;
+        skin.add(TAIL, true, d * 0.74, d * 0.955, y1 + 0.004, top, 0.009);
+        skin.add(blink, true, d * 0.74, d * 0.955, y2 + 0.003, y1 - 0.003, 0.009);
+        skin.add(BACK, true, d * 0.74, d * 0.955, y0, y2 - 0.003, 0.009);
+      } else {
+        const y0 = th - (slim ? 0.21 : 0.27);
+        const top = th - 0.09;
+        skin.add(TRIM, true, d * 0.44, d * 0.97, y0 - 0.012, top + 0.01, 0.004, 0x1a1012);
+        skin.add(TAIL, true, d * 0.62, d * 0.955, y0 + 0.055, top, 0.009);
+        skin.add(blink, true, d * 0.62, d * 0.955, y0, y0 + 0.049, 0.009);
+        skin.add(BACK, true, d * 0.46, d * 0.605, y0, top, 0.009);
+      }
+      skin.add(TRIM, true, d * 0.7, d * 0.88, 0.4, 0.435, 0.006, 0x8e1a14);
+      // 車体のすその黒い部分
+      const sill = spec.clearance + 0.035;
+      const s0 = spec.frontOverhang + spec.tireRadius + 0.09;
+      const s1 = spec.frontOverhang + spec.wheelbase - spec.tireRadius - 0.09;
+      const v: P3[] = [[d * (hw * 0.985 + 0.003), sill, f.z(s1)], [d * (hw * 0.985 + 0.003), sill, f.z(s0)], [d * (hw + 0.003), sill + 0.1, f.z(s0)], [d * (hw + 0.003), sill + 0.1, f.z(s1)]];
+      B.poly(TRIM, d > 0 ? v : v.reverse(), { color: 0x202326 });
     }
     // サイドの方向指示灯
     B.box(blink, d * (hw + (truck ? 0 : 0.21)), my + 0.05, f.z(ms - 0.02), 0.02, 0.03, 0.08);
   }
 
   // ---- 前後の部品 ----
-  const gy = truck ? 0.5 : 0.36;
-  B.box(TRIM, 0, gy, f.z(0.13), hw * 1.15, truck ? 0.14 : 0.16, 0.262, { color: 0x15181a });
-  B.box(TRIM, 0, spec.clearance + 0.03, f.z(0.16), hw * 1.7, 0.08, 0.28, { color: 0x26292c });
-  B.box(TRIM, 0, truck ? 0.36 : 0.41, f.z(0.13), 0.33, 0.165, 0.275, { color: 0xe8e8e2 });
-  B.box(TRIM, 0, truck ? 0.4 : b.style === 'sedan' || b.style === 'coupe' ? 0.62 : 0.68, f.z(L - 0.13), 0.33, 0.165, 0.262, { color: 0xe8e8e2 });
-  if (!truck) B.box(TRIM, 0, spec.clearance + 0.05, f.z(L - 0.17), hw * 1.6, 0.1, 0.3, { color: 0x26292c });
+  if (truck) {
+    B.box(TRIM, 0, 0.5, f.z(0.13), hw * 1.15, 0.14, 0.262, { color: 0x15181a });
+    B.box(TRIM, 0, spec.clearance + 0.03, f.z(0.16), hw * 1.7, 0.08, 0.28, { color: 0x26292c });
+    B.box(TRIM, 0, 0.36, f.z(0.13), 0.33, 0.165, 0.275, { color: 0xe8e8e2 });
+    B.box(TRIM, 0, 0.4, f.z(L - 0.13), 0.33, 0.165, 0.262, { color: 0xe8e8e2 });
+  } else {
+    const n = b.noseH;
+    const c = spec.clearance;
+    const ev = spec.id === 'ev';
+    const big = b.style === 'suv' || b.style === 'van';
+    // 上のグリル
+    if (!ev) {
+      skin.add(TRIM, false, -0.47, 0.47, n - (big ? 0.27 : 0.215), n - 0.115, 0.004, 0x101214);
+      for (let i = 0; i < (big ? 3 : 2); i++) skin.add(TRIM, false, -0.46, 0.46, n - 0.15 - i * 0.045, n - 0.142 - i * 0.045, 0.007, 0x7d8387);
+    } else skin.add(TRIM, false, -0.47, 0.47, n - 0.155, n - 0.145, 0.005, 0x9fb4c4);
+    skin.add(TRIM, false, -0.05, 0.05, n - 0.185, n - 0.125, 0.011, 0xc9ced1);
+    // 下の開口部とスカート
+    skin.add(TRIM, false, -0.56, 0.56, (t) => 0.235 + Math.abs(t - 0.5) * 0.05, 0.345, 0.004, 0x0f1113);
+    skin.add(TRIM, false, -0.93, 0.93, c + 0.045, c + 0.085, 0.006, 0x202326);
+    B.box(TRIM, 0, 0.345, f.z(0.12), 0.33, 0.165, 0.262, { color: 0xe8e8e2 });
+    // ボンネットの継ぎ目
+    skin.add(TRIM, false, -0.93, 0.93, n - 0.05, n - 0.044, 0.003, 0x1b1d1f);
+    // うしろのバンパーと、荷室の扉の継ぎ目
+    const seam = b.style === 'sedan' || b.style === 'coupe' ? b.tailH - 0.33 : 0.56;
+    skin.add(TRIM, true, -0.95, 0.95, seam, seam + 0.008, 0.003, 0x1b1d1f);
+    skin.add(TRIM, true, -0.66, 0.66, c + 0.07, 0.36, 0.004, 0x1c1f21);
+    skin.add(TRIM, true, -0.05, 0.05, b.tailH - 0.17, b.tailH - 0.115, 0.008, 0xc9ced1);
+    const py = b.style === 'sedan' || b.style === 'coupe' ? 0.44 : 0.62;
+    B.box(TRIM, 0, py, f.z(L - 0.13), 0.33, 0.165, 0.27, { color: 0xe8e8e2 });
+  }
   // 床下
   B.box(TRIM, 0, spec.clearance + 0.02, f.z(L / 2), spec.width * 0.72, 0.16, L - 0.7, { color: 0x101214, bottom: true });
   if (truck) {

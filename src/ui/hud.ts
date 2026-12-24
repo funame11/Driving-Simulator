@@ -1,5 +1,6 @@
 import type { Controls, Look } from '../input/controls';
-import type { Session, StallResult } from '../session';
+import type { Session } from '../session';
+import type { StallResult } from '../world/stall';
 import { h, ICON, svg, text } from './dom';
 
 export type ToolId = 'belt' | 'engine' | 'parking' | 'light' | 'wiper' | 'hazard' | 'horn' | 'view' | 'mirrors' | 'blinkL' | 'blinkR' | 'menu';

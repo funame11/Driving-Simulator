@@ -139,8 +139,8 @@ export class Sound {
       set(this.gains[1].gain, 0.1 * (this.cyl === 3 ? 1.5 : 1) * diesel);
       set(this.gains[2].gain, 0.05 + 0.08 * rev);
       set(this.gains[3].gain, 0.42);
-      set(this.engineLp.frequency, (150 + 900 * rev + 900 * p.load * (0.3 + rev)) * (o.inside ? 1 : 2.2) * (v.spec.id === 'sports' ? 1.5 : 1));
-      set(this.engineOut.gain, k * (0.12 + 0.2 * rev + 0.24 * p.load * (0.4 + rev)) * muffle, 0.06);
+      set(this.engineLp.frequency, (300 + 850 * rev + 900 * p.load * (0.3 + rev)) * (o.inside ? 1 : 2.2) * (v.spec.id === 'sports' ? 1.5 : 1));
+      set(this.engineOut.gain, k * (0.2 + 0.14 * rev + 0.24 * p.load * (0.4 + rev)) * muffle, 0.06);
       set(this.channel.intake.gain.gain, k * p.load * rev * 0.16);
       set(this.channel.intake.filter.frequency, 260 + 900 * rev);
       if (crank) set(this.engineLp.frequency, 700 + 350 * Math.sin(t * 38), 0.005);
@@ -153,7 +153,7 @@ export class Sound {
     set(this.channel.wind.filter.frequency, 420 + speed * 16);
     let slip = 0;
     for (const w of v.wheels) if (w.surface.kind === 'road' && w.fz > 300) slip = Math.max(slip, (w.res.slip - 1.9) * Math.min(1, speed / 3 + (w.driven && Math.abs(w.w) > 6 ? 1 : 0)));
-    set(this.channel.skid.gain.gain, Math.min(0.34, Math.max(0, slip) * 0.15) * v.wet, 0.05);
+    set(this.channel.skid.gain.gain, Math.min(0.85, Math.max(0, slip) * 0.4) * v.wet, 0.05);
     set(this.channel.skid.filter.frequency, 820 + Math.min(500, speed * 14));
     set(this.channel.rain.gain.gain, o.rain ? 0.09 : 0, 0.2);
     set(this.hornGain.gain, o.horn ? 0.2 : 0, 0.012);
