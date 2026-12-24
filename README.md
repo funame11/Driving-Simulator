@@ -82,13 +82,14 @@ npm test         # 車の動き・道路・他の車・操作のテスト
 
 銀座四丁目を中心に、およそ 560 m × 590 m を走れます。次の公開データを加工して使っています（`src/assets/ginza`）。
 
-- 道路と歩道の形、路面標示、建物の形と壁の写真：[国土交通省 PLATEAU](https://www.mlit.go.jp/plateau/) の3D都市モデル（中央区・千代田区 2025年度）。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)。向きをそろえ、見えない面を省き、写真を色調整・高精細化（[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)）しています。
+- 道路と歩道の形、路面標示、建物の形と写真：[国土交通省 PLATEAU](https://www.mlit.go.jp/plateau/) の3D都市モデル（中央区・千代田区 2025年度）。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)。向きをそろえ、見えない面を省き、写真を色調整・高精細化（[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)）しています。
 - 一方通行、信号のある交差点とその名前、通りの名前：[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)（ODbL）。`src/world/ginza-roads.ts` に書き写したものも ODbL です。
 
 本物と違うところ：
 
 - 1階の店先と店の名前は作りものです。上空から撮った写真では1階がつぶれて見えないため、描き直しました。
-- 上の階の窓は、写真から位置と大きさを読み取って作り直したものです。前の建物に隠れて写っていない壁には、ありふれた並びの窓を入れてあるので、実物とは違います。石やタイルの目地も作りものです。
+- 建物の壁は、遠く（85〜140m より先）では写真を見せ、近くでは写真から読み取った色・仕上げ・窓の並びで描き直しています。写真から窓を読み取れなかった壁には、ありふれた並びの窓を入れてあるので、実物とは違います。石やタイルの目地も作りもので、壁の広告は近くでは消えます。
+- 和光の時計・庇・2階のバルコニーと、三越の角のアーチは、形を似せて作ったものです。
 - 地面の高低差（最大で 1.6 m ほど）はならしてあります。地下道には入れません。
 - 制限速度、右左折の禁止、信号のない交差点でどちらが優先か、信号の時間は、実物を確かめたものではありません。標示の実測がない交差点の停止線・横断歩道・矢印と、街路樹・街灯・標識の位置も、道幅に合わせて置いたものです。
 - 歩行者天国や、時間帯による規制はありません。
@@ -102,4 +103,4 @@ npm test         # 車の動き・道路・他の車・操作のテスト
 - [Poly Haven](https://polyhaven.com/)：kloofendal_48d_partly_cloudy_puresky、wasteland_clouds_puresky、overcast_soil_puresky、concrete_pavers_02、japanese_zelkova_bark
 - [ambientCG](https://ambientcg.com/)：Asphalt025C、Grass004、Concrete034、Concrete042A、RoofingTiles013A、LeafSet024、Foliage001、Facade001、Facade006、Facade018A/B、Facade020A/B、Fabric030
 
-銀座の壁のほかは、車や街並みの写真は形や色の参考にしただけで、中には入れていません。
+銀座の建物のほかは、車や街並みの写真は形や色の参考にしただけで、中には入れていません。

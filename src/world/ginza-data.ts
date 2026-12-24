@@ -7,7 +7,7 @@ type Arr = Uint8Array | Uint16Array | Int16Array | Uint32Array;
 const KIND = { u1: Uint8Array, u2: Uint16Array, i2: Int16Array, u4: Uint32Array } as const;
 
 export interface GinzaData {
-  /** 建物の写真。GPU へ送り終えたもの */
+  /** 遠くの建物を見せる写真。GPU へ送り終えたもの */
   pages: Texture[];
   /** 座標の1目盛り [m] */
   unit: number;
