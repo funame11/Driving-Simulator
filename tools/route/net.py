@@ -4,7 +4,7 @@ from shapely.geometry import LineString,Point,Polygon,MultiLineString
 from shapely.ops import unary_union,linemerge
 from shapely.strtree import STRtree
 from osm import load
-from graph import MAJOR,flyover,rounded,resample,widths
+from graph import MAJOR,flyover,ramps,buried,beneath,rounded,resample,widths
 from geo import *
 from shapely.ops import substring
 from area import *
@@ -29,11 +29,12 @@ def network(R):
     built=AREA.buffer(25);shapely.prepare(built)
     nd,wy=load();T=set(TILES);P=lambda i:np.array(nd[i][:2]);ins=lambda i:i in nd and (int(nd[i][0]//TILE),int(nd[i][1]//TILE)) in T and built.contains(Point(nd[i][:2]))
     adj=collections.defaultdict(dict);minor=collections.defaultdict(dict)
-    fly=flyover(nd,wy)
+    fly=flyover(nd,wy);ramp=ramps(nd,wy,fly);low=beneath(nd,wy);print('beneath',[(w,wy[w][0].get('name'),wy[w][0]['highway']) for w in low])
     for w,(t,ns) in wy.items():
         h=t.get('highway')
-        if w in fly:continue
-        if not h or t.get('area')=='yes' or h.endswith('_link'):continue
+        if w in fly or w in low:continue
+        if not h or t.get('area')=='yes' or h.endswith('_link') and w not in ramp:continue
+        if buried(t,LineString([nd[i][:2] for i in ns if i in nd]).length if sum(i in nd for i in ns)>1 else 0):continue
         to=adj if h in MAJOR else minor if h in('unclassified','residential','living_street') else None
         if to is None:continue
         for a,b in zip(ns,ns[1:]):
@@ -219,27 +220,29 @@ def network(R):
         if N['signal'] and q:N['name']=min(q)[1]
     for e in out:e['inner']=nodes[e['a']]['c']==nodes[e['b']]['c'] and e['a']!=e['b']
     return nodes,out,(nd,wy)
+def ready(E):
+    for e in E:
+        C=e['C'];d=np.gradient(C,axis=0);d/=np.hypot(*d.T)[:,None];e['line']=LineString(C);e['n']=np.c_[d[:,1],-d[:,0]]
 def areas(R,E,nodes,CL):
     """車道・歩道の面"""
     car=[];band=[]
     for e in E:
-        C=e['C'];d=np.gradient(C,axis=0);d/=np.hypot(*d.T)[:,None];n=np.c_[d[:,1],-d[:,0]];h=e['car'][:,None]/2
-        e['line']=LineString(C);e['n']=n
+        C=e['C'];n=e['n'];h=e['car'][:,None]/2
         car.append(Polygon(np.r_[C+n*h,(C-n*h)[::-1]]).buffer(0));band.append(e['line'].buffer(float(np.median(e['W'].sum(1)))/2+5,cap_style=1) if e['rest'].max()>1.1 else None)
     # 交差点の中は、道どうしをつなぐ
     for i,N in enumerate(nodes):
-        arms=[e for e in E if i in(e['a'],e['b'])]
+        arms=N.get('arms') or [e for e in E if i in(e['a'],e['b'])]
         if len(arms)<2:continue
-        ends=[e['C'][0] if e['a']==i else e['C'][-1] for e in arms]
+        i=N.get('id',i);ends=[e['C'][0] if e['a']==i else e['C'][-1] for e in arms]
         for a in range(len(ends)):
             for b in range(a):
                 if np.hypot(*(ends[a]-ends[b]))>.05:car.append(LineString([ends[a],ends[b]]).buffer(3))
-    A=unary_union(car);walkable=unary_union([b for b in band if b is not None]);roads=unary_union([e['line'].buffer(float(np.median(e['W'].sum(1)))/2+.4) for e in E])
+    A=unary_union(car);walkable=unary_union([b for b in band if b is not None]);RB_=[e['line'].buffer(float(np.median(e['W'].sum(1)))/2+.4) for e in E]
     # 脇道の口
-    mouth=[];tr=[];wide=roads.buffer(6);RO=bands(roads);WI=bands(wide);shapely.prepare(roads);shapely.prepare(wide);reach=STRtree([e['line'] for e in E])
+    mouth=[];tr=[];WB_=[g.buffer(6) for g in RB_];reach=STRtree([e['line'] for e in E]);one=lambda B,q:B[q[0]] if len(q)==1 else unary_union([B[i] for i in q])
     for g,p in CL:
-        if p['vt_code'] in(2721,2723) or not len(reach.query(g,'dwithin',distance=32)):continue
-        z0,z1=g.bounds[1],g.bounds[3];ro,wi=near(RO,z0,z1),near(WI,z0,z1);o=g.difference(ro)
+        if p['vt_code'] in(2721,2723) or not len(q:=reach.query(g,'dwithin',distance=32)):continue
+        ro,wi=one(RB_,q),one(WB_,q);o=g.difference(ro)
         if o.length<4:continue
         h=min(9,max(1.7,p.get('vt_width',400)/200))
         i=g.intersection(ro)
@@ -247,7 +250,7 @@ def areas(R,E,nodes,CL):
         mouth.append(nr.buffer(h+.4,cap_style=2))
         for q in getattr(o,'geoms',[o]):
             for a,b in((q.coords[0],q.coords[1]),(q.coords[-1],q.coords[-2])):
-                if roads.distance(Point(a))<.05:
+                if ro.distance(Point(a))<.05:
                     u=np.array(a)-np.array(b);u/=np.hypot(*u) or 1;mouth.append(LineString([a,np.array(a)+u*9]).buffer(h+.4,cap_style=2));tr.append((a[0],a[1],u[0],u[1],h))
     A=unary_union([A]+mouth);nj=unary_union([Point(n['x'],n['z']).buffer(32) for n in nodes if not n['end']]);A=unary_union([A.buffer(4.5).buffer(-4.5),A.buffer(11).buffer(-11).intersection(nj)]).intersection(R)
     S=R.intersection(walkable).difference(A);S=S.buffer(-.45).buffer(.45,join_style=2).intersection(R)
@@ -258,5 +261,5 @@ if __name__=="__main__":
     for i,n in enumerate(N):print(i,'S' if n['signal'] else '-',[k for k,e in enumerate(E) if i in(e['a'],e['b'])],end='; ')
     print()
     for i,e in enumerate(E):print(i,e['a'],e['b'],round(e['len']),e['hw'],e['name'],f"W{np.median(e['W'].sum(1)):.1f} car{np.median(e['car']):.1f}",'both' if e['both'] else f"one{np.median(e['rest']):.1f}",'pk',e['pk'],'stop',[round(float(v)) for v in e['stop']],'BR',[[round(float(q)) for q in b] for b in e['bridge']],f"off{np.abs(e['off']).max():.1f}",e['way'])
-    S,tr=areas(F['R'],E,N,F['CL']);print('walk',S.area,len(getattr(S,'geoms',[S])),'mouth',len(tr),time.time()-t)
+    ready(E);S,tr=areas(F['R'],E,N,F['CL']);print('walk',S.area,len(getattr(S,'geoms',[S])),'mouth',len(tr),time.time()-t)
     pickle.dump((N,E,S,tr),open(D+'/net.pkl','wb'))

@@ -38,7 +38,8 @@ export const laneTest = (k: number, part: number) =>
         }
       }
     }
-    expect([...off, ...hit]).toEqual([]);
+    const bad = [...off, ...hit];
+    expect(bad, bad.join(' / ')).toEqual([]);
   }, 180000);
 
 

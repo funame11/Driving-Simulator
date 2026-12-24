@@ -4,12 +4,42 @@ from shapely.geometry import LineString,Point
 from shapely.strtree import STRtree
 from osm import load
 from geo import *
-from area import AREA,LINE,TILES,TILE
+from area import *
+# わきに連絡路がなく、立体の上だけでつながっている道は、上を走らせる（OSM の way 番号）。千住新橋の南側
+DRIVEN={24059183,71984619}
 def flyover(nd,wy):
     """ほかの道を、つながらずに上でまたぐ幹線の橋。走る道ではなく、頭上の物として扱う"""
     G=[(w,t,LineString([nd[i][:2] for i in ns if i in nd]),set(ns)) for w,(t,ns) in wy.items() if t.get('highway') in MAJOR|{'unclassified','residential'} and sum(i in nd for i in ns)>1];T=STRtree([g[2] for g in G]);A=AREA.buffer(40)
-    return {w for w,t,l,ns in G if t['highway'] in MAJOR and t.get('bridge') not in(None,'no') and A.intersects(l) and any(not ns&G[j][3] and A.contains(l.intersection(G[j][2]).centroid) for j in T.query(l,'crosses'))}
+    return {w for w,t,l,ns in G if w not in DRIVEN and t['highway'] in MAJOR and t.get('bridge') not in(None,'no') and A.intersects(l) and any(not ns&G[j][3] and A.contains(l.intersection(G[j][2]).centroid) for j in T.query(l,'crosses'))}
 MAJOR={'trunk','primary','secondary','tertiary','trunk_link','primary_link','secondary_link','tertiary_link'}
+def ramps(nd,wy,fly):
+    """立体交差のわきを通って、下の道とつなぐ連絡路。交差点の左折用の短い道は除く"""
+    G={w:(LineString([nd[i][:2] for i in ns if i in nd]),ns) for w,(t,ns) in wy.items() if t.get('highway','') in('trunk_link','primary_link','secondary_link','tertiary_link') and sum(i in nd for i in ns)>1};A=WARD.buffer(EDGE);G={w:g for w,g in G.items() if A.contains(g[0])}
+    up={w:w for w in G};at={}
+    def top(w):
+        while up[w]!=w:w=up[w]
+        return w
+    for w,(_,ns) in G.items():
+        for i in ns:up[top(w)]=top(at.setdefault(i,w))
+    tot=collections.Counter()
+    for w,(l,_) in G.items():tot[top(w)]+=l.length
+    return {w for w in G if tot[top(w)]>120 and w not in fly}
+def beneath(nd,wy):
+    """上を走らせる立体の下をくぐる道。同じ場所に高さは1つしか持てないので、地面の絵にだけ残す"""
+    L=[LineString([nd[i][:2] for i in wy[w][1]]).buffer(1) for w in DRIVEN if w in wy];own={i for w in DRIVEN if w in wy for i in wy[w][1]}
+    return {w for w,(t,ns) in wy.items() if t.get('highway') in MAJOR|{'unclassified','residential'} and w not in DRIVEN and not own&set(ns) and sum(i in nd for i in ns)>1 and any(l.intersects(LineString([nd[i][:2] for i in ns if i in nd])) for l in L)}
+def clearance(nd,wy):
+    """その立体が、下の道をまたぐ地点"""
+    out=[]
+    for w in beneath(nd,wy):
+        l=LineString([nd[i][:2] for i in wy[w][1] if i in nd])
+        for d in DRIVEN:
+            p=l.intersection(LineString([nd[i][:2] for i in wy[d][1]]))
+            if not p.is_empty:out.append((p.centroid.x,p.centroid.y))
+    return out
+def buried(t,l):
+    """長いトンネル。橋の下を短くくぐるだけの道は、地上の道として扱う"""
+    return t.get('tunnel') not in(None,'no') and l>60
 def graph(R,extra=()):
     nd,wy=load();P=lambda i:nd[i][:2];inside=lambda i:i in nd and (int(P(i)[0]//TILE),int(P(i)[1]//TILE)) in T;T=set(TILES)
     adj=collections.defaultdict(dict)

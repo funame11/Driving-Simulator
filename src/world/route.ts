@@ -30,7 +30,7 @@ const BELOW = 9;
 const key = (i: number, j: number) => `${i},${j}`;
 
 /**
- * 綾瀬から七光台へ向かう道。長いので、車のまわりの区画だけを取り寄せて作り、離れたら捨てる。
+ * 足立区の東側と、綾瀬から七光台へ向かう道。広いので、車のまわりの区画だけを取り寄せて作り、離れたら捨てる。
  * 道路の形・標高・建物の位置は国土地理院、車線や橋や信号の情報は OpenStreetMap から tools/route で作った。
  */
 export async function buildRoute(m: Materials, src: RouteSource): Promise<World> {
@@ -191,7 +191,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const all = <T,>(f: (p: TileParts) => T) => [...slots.values()].flatMap((s) => (s.grid ? [f(s.parts!)] : []));
   let sinceLamps = 0;
   const world: World = {
-    id: 'route', name: '綾瀬〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
+    id: 'route', name: '足立〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
     ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
     grid: {
       near(x, z, r, out) {

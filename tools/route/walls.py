@@ -68,7 +68,8 @@ def read(p):
                 if not mk.any():plain(P[w]);continue
                 size=(max(2,math.ceil(im.shape[1]*K)),max(2,math.ceil(im.shape[0]*K)));_,lab=cv2.distanceTransformWithLabels(1-mk,cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL);ys,xs=np.nonzero(mk);look=np.zeros(lab.max()+1,int);look[lab[ys,xs]]=np.arange(len(ys));z=look[lab];im=im[ys[z],xs[z]]
                 ch.append([P[w].reshape(-1,3),(U[w].reshape(-1,2)-lo_)/[im.shape[1],im.shape[0]],cv2.resize(im,size,interpolation=cv2.INTER_AREA),cv2.resize(mk,size,interpolation=cv2.INTER_AREA)>0,float(a[w].sum()),bool(roof),nn])
-        if ch and bare:
+        if not any(not c[5] for c in ch):continue     # 屋根にしか写真がない
+        if bare:
             t,n=map(np.concatenate,zip(*bare));k=np.round(n*20)
             for q in np.unique(k,axis=0) if len(k) else []:
                 w=(k==q).all(1)

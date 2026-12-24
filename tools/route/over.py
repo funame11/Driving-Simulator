@@ -11,7 +11,7 @@ CLEAR={'m':7.0,'r':7.0,'f':5.6}      # 下の道の面から、上の物の面�
 UP={'1':8.5,'2':10.5,'3':13.0,'4':15.0}
 def structures(nd,wy,E,HT,road,park=None):
     area=AREA.buffer(70);shapely.prepare(area);k=1/STEP
-    G=lambda P:cv2.remap(HT['G'].astype(np.float32),((P[:,0]-HT['X0'])*k).astype(np.float32)[None],((P[:,1]-HT['Z0'])*k).astype(np.float32)[None],cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)[0]
+    G_=HT['G'].astype(np.float32);G=lambda P:cv2.remap(G_,((P[:,0]-HT['X0'])*k).astype(np.float32)[None],((P[:,1]-HT['Z0'])*k).astype(np.float32)[None],cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)[0]
     el=[e['line'] for e in E];et=STRtree(el);ways=[];fly=flyover(nd,wy);low=[]
     for w,(t,ns) in wy.items():
         h=t.get('highway');br=t.get('bridge') not in(None,'no');kind=None
@@ -48,8 +48,8 @@ def structures(nd,wy,E,HT,road,park=None):
             p,q=np.array(nd[a][:2]),np.array(nd[b][:2]);l=np.hypot(*(q-p));m=max(1,round(l/(8 if kind!='f' else 3)))
             for j in range(1,m):ii.append(at((w,a,b,j),tuple(p+(q-p)*j/m)))
             ii.append(at(b,tuple(q)))
-        lanes=t.get('lanes','');lanes=int(lanes) if lanes.isdigit() else 1 if 'link' in t.get('highway','') else 2
-        out.append(dict(kind=kind,steps=t.get('highway')=='steps',br=br,i=ii,layer=t.get('layer','1'),w=4.6 if kind=='r' else 2.2 if kind=='f' else lanes*3.5+3.2))
+        h_=t.get('highway');lanes=t.get('lanes','');lanes=int(lanes) if lanes.isdigit() else 1 if 'link' in t.get('highway','') else 2
+        out.append(dict(kind=kind,steps=t.get('highway')=='steps',br=br,i=ii,layer=t.get('layer','1'),ramp=h_=='motorway_link',w=4.6 if kind=='r' else 2.2 if kind=='f' else lanes*3.5+3.2))
     if not out:return []
     X=np.array(X);g=G(X);n=len(X);need=np.full(n,-99.);want=[]
     for o in out:
@@ -112,4 +112,21 @@ def structures(nd,wy,E,HT,road,park=None):
                     break
                 u+=gap
         res.append(dict(k='s' if o['steps'] else o['kind'],w=round(o['w'],1),x=np.round(P[:,0],1).tolist(),z=np.round(P[:,1],1).tolist(),h=np.round(H,2).tolist(),f=wall,p=pier))
+    # 高速道路の出入り口が、走る道の車道に重なるところは、低くなった先を描かない
+    car=[LineString(e['C']).buffer(float(np.median(e['car']))/2+.3,cap_style=2) for e in E];ct=STRtree(car);cut=[]
+    for o,r in zip(out,res):
+        if not o['ramp']:cut.append(r);continue
+        P=np.c_[r['x'],r['z']];ok=[]
+        for p,q,a,b in zip(P,P[1:],r['h'],r['h'][1:]):
+            s=LineString([p,q]).buffer(o['w']/2,cap_style=2);m=(p+q)/2
+            ok.append(all(min(a,b)-1.7-E[j]['h'][int(np.argmin(np.hypot(*(E[j]['C']-m).T)))]>4 for j in ct.query(s,'intersects')))
+        i=0
+        while i<len(ok):
+            j=i
+            while j<len(ok) and ok[j]:j+=1
+            if j>i:
+                in_=lambda c:min(np.hypot(*(P[i:j+1]-c[:2]).T))<8
+                cut.append({**r,'x':r['x'][i:j+1],'z':r['z'][i:j+1],'h':r['h'][i:j+1],'f':r['f'][i:j],'p':[c for c in r['p'] if in_(c)]})
+            i=j+1
+    res=cut
     return [r for r in res if max(np.array(r['h'])-G(np.c_[r['x'],r['z']]))>.8]
