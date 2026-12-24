@@ -4,6 +4,7 @@ import { dim, faces, FRONT, house, mansion, OPEN, openings, pick, roofTop, shopf
 import type { Kit } from './kit';
 import { getQuality, rng } from './materials';
 import type { TileData } from './route-data';
+import { nearKit } from './route-walls';
 
 const [HOUSE, SHED, CANOPY, FLAT, SHOP, WORKS, SCHOOL, STATION, BLOCK, STORE] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -16,7 +17,11 @@ const COLORS: Record<string, [string, string]> = {
 const PLAIN: [string, string, string][] = [['', '#e9e9e4', '#444']];
 
 /** 区画の建物。形と向きと屋根の色は地図と航空写真から、壁や窓は推定 */
-export function* tileBuildings(k: Kit, t: TileData, colliders: Collider[], nearMain: (x: number, z: number) => number) {
+export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], nearMain: (x: number, z: number) => number, ground: Map<number, number>) {
+  // 写真のある建物は、壁の色も写真に合わせる
+  const near = t.walls && nearKit(all);
+  const [own, C] = [t.walls?.get('own'), t.walls?.get('paint')];
+  const paints = new Map(Array.from(own ?? [], (b, i): [number, number] => [b, (C![i * 3] << 16) | (C![i * 3 + 1] << 8) | C![i * 3 + 2]]));
   const A = t.get('bldg');
   const RC = t.get('rect');
   let at = 0;
@@ -29,6 +34,8 @@ export function* tileBuildings(k: Kit, t: TileData, colliders: Collider[], nearM
     const floors = Math.max(1, A[a + 3] >> 4);
     const front = A[a + 4] & 7;
     const count = A[a + 4] >> 3;
+    const paint = paints.get(n);
+    const k = paint !== undefined && near ? near : all;
     const roof = (A[a + 5] << 16) | (A[a + 6] << 8) | A[a + 7];
     /** 実際の高さ [m]。わからなければ 0 */
     const tall = A[a + 8] / 10;
@@ -51,6 +58,7 @@ export function* tileBuildings(k: Kit, t: TileData, colliders: Collider[], nearM
     const m = parts[0];
     const y = k.h(m.x, m.z);
     for (const p of parts) p.y = y;
+    ground.set(n, y);
     const far = nearMain(x, z);
     const plain = far > 75 || getQuality() === 'low';
     const name = t.names[n] ?? '';
@@ -60,11 +68,11 @@ export function* tileBuildings(k: Kit, t: TileData, colliders: Collider[], nearM
       for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r);
     } else if (kind === FLAT && m.w > 5 && m.d > 4.5) {
       const long = m.w >= m.d ? { ...m, rot: face } : { ...m, w: m.d, d: m.w, rot: face + Math.PI / 2 };
-      mansion(k, long.x, long.z, long.w, long.d, floors, long.rot, r, { plain, home: true });
-      for (const p of parts.slice(1)) hall(k, p, face, floors * 3 + 0.2, 0xc9c3b6, r);
+      mansion(k, long.x, long.z, long.w, long.d, floors, long.rot, r, { plain, home: true, wall: paint });
+      for (const p of parts.slice(1)) hall(k, p, face, floors * 3 + 0.2, paint ?? 0xc9c3b6, r);
     } else if (kind === SHOP) shop(k, parts, face, r, name, far < 90 ? pick(r, PLAIN) : null, tall);
     else if (kind === WORKS) works(k, parts, face, r, tone(roof), tall);
-    else if (kind === BLOCK || kind === STORE) block(k, parts, face, floors, tall, kind === STORE, name, r);
+    else if (kind === BLOCK || kind === STORE) block(k, parts, face, floors, tall, kind === STORE, name, r, paint);
     else if (kind === SCHOOL) school(k, parts, face, floors, r);
     else if (kind === STATION) station(k, parts, face, name);
     else if (kind === CANOPY) canopy(k, m, face, tone(roof));
@@ -187,8 +195,9 @@ function works(k: Kit, parts: Part[], rot: number, r: () => number, roof: number
 }
 
 /** 事務所や3階建ての家など、平らな屋根の箱型の建物。store なら1階が店 */
-function block(k: Kit, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number) {
-  const color = pick(r, [0xe3dfd4, 0xcfcdc6, 0xb7aa98, 0xd9d2c2, 0xa9acac, 0xc7b8a2, 0x9c8a7a, 0xe9e7e1]);
+function block(k: Kit, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number, paint?: number) {
+  const base = pick(r, [0xe3dfd4, 0xcfcdc6, 0xb7aa98, 0xd9d2c2, 0xa9acac, 0xc7b8a2, 0x9c8a7a, 0xe9e7e1]);
+  const color = paint ?? base;
   const wall = r() < 0.5 ? k.m.wall : siding(k);
   const open = openings(k);
   parts.forEach((p, i) => {

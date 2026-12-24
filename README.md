@@ -104,19 +104,19 @@ npm test         # 車の動き・道路・他の車・操作のテスト
 - [Poly Haven](https://polyhaven.com/)：kloofendal_48d_partly_cloudy_puresky、wasteland_clouds_puresky、overcast_soil_puresky、concrete_pavers_02、japanese_zelkova_bark
 - [ambientCG](https://ambientcg.com/)：Asphalt025C、Grass004、Concrete034、Concrete042A、RoofingTiles013A、LeafSet024、Foliage001、Facade001、Facade006、Facade018A/B、Facade020A/B、Fabric030
 
-銀座の建物のほかは、車や街並みの写真は形や色の参考にしただけで、中には入れていません。
+銀座と綾瀬の建物のほかは、車や街並みの写真は形や色の参考にしただけで、中には入れていません。
 
 ## 足立〜野田のデータ
 
 足立区の綾瀬駅から、八潮・草加・越谷・吉川・松伏を通り、野田橋を渡って野田市の七光台駅まで、およそ 27 km の幹線道路を走れます。街のデータは走りながら取り寄せるので、この場所だけは通信が必要です。次の公開データを加工して使っています（`public/route`）。
 
 - 道路・水面・建物の形、標高、地面の写真：[国土地理院の地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)（ベクトルタイル、標高タイル、全国最新写真）を加工して作成。
-- 足立区・草加市・八潮市・越谷市・吉川市・松伏町の建物の高さ・階数・用途：[国土交通省 PLATEAU](https://www.mlit.go.jp/plateau/) の3D都市モデル。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)
+- 足立区・草加市・八潮市・越谷市・吉川市・松伏町の建物の高さ・階数・用途と、遠くに見える高い建物の壁の写真（おもに綾瀬駅のまわりの約280棟）：[国土交通省 PLATEAU](https://www.mlit.go.jp/plateau/) の3D都市モデル。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)
 - 橋、信号、制限速度、車線、線路、バス停、建物の用途：[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)（ODbL）。`public/route` のデータも ODbL です。
 
 本物と違うところ：
 
-- 建物は、位置・大きさ・屋根の色と、野田市のほかでは高さと階数も、実際のデータに合わせています。壁と窓は作りもので、野田市の建物の高さと階数は推定です。店の看板は、業種だけを書いています。
+- 建物は、位置・大きさ・屋根の色と、野田市のほかでは高さと階数も、実際のデータに合わせています。壁と窓は作りもので、野田市の建物の高さと階数は推定です。綾瀬駅のまわりなど、写真が公開されている高い建物だけは、離れて見ると実物の写真に替わります。近くでは作りものの壁に戻るので、窓の並びは変わります。店の看板は、業種だけを書いています。
 - 木は、航空写真で緑の濃いところに置いたもので、種類や高さは実物と違います。塀・電柱・街灯・標識・駐車中の車も、それらしい位置に置いたものです。
 - 道幅と車線は地図の道路の幅から割り出したもので、停止線・横断歩道・右折レーン・矢印の位置は推定です。制限速度の一部、右左折の禁止、信号の時間も、実物を確かめたものではありません。
 - 新しく開通した東埼玉道路の一部は、地図の線から道の形を起こしたものです。頭上の高速道路や線路の高さと柱の位置も推定です。

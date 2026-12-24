@@ -64,6 +64,8 @@ export interface RouteIndex {
   /** 出発する場所 [名前, 道の番号, 位置, b へ向かうなら 1] */
   spawns: [string, number, number, number][];
   v: string;
+  /** 建物の写真がある区画 */
+  walls?: XZ[];
 }
 
 export async function parseIndex(gz: Uint8Array): Promise<RouteIndex> {
@@ -106,6 +108,8 @@ export function along(e: RouteEdge, s: number): At {
 const N = 65;
 const SIDE = 257;
 
+export interface Walls { get: (name: string) => ArrayLike<number>; photo: Texture }
+
 /** 読み込んだ1区画 */
 export class TileData {
   readonly x0: number;
@@ -116,6 +120,8 @@ export class TileData {
   private kind: Uint8Array;
   private curb: Int8Array;
   readonly names: Record<string, string>;
+  /** 遠くで見せる、建物の写真 */
+  walls: Walls | null = null;
 
   constructor(readonly i: number, readonly j: number, readonly size: number, readonly get: (name: string) => ArrayLike<number>, head: { names?: Record<string, string> }, public photo: Texture | null) {
     this.x0 = i * size;
@@ -196,6 +202,9 @@ export interface RouteSource {
   index(): Promise<Uint8Array>;
   bin(i: number, j: number): Promise<Uint8Array>;
   photo(i: number, j: number): Promise<Texture | null>;
+  walls(i: number, j: number): Promise<Uint8Array>;
+  /** small なら、縦横を半分にして読む */
+  wallPhoto(i: number, j: number, small: boolean): Promise<Texture | null>;
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -216,26 +225,39 @@ export function webSource(): RouteSource {
     }
   };
   const bytes = async (name: string) => new Uint8Array(await (await pull(name)).arrayBuffer());
+  const image = async (name: string, small: boolean) => {
+    const blob = await (await pull(name)).blob();
+    let im = await createImageBitmap(blob);
+    if (small) {
+      const big = im;
+      im = await createImageBitmap(big, { resizeWidth: big.width / 2, resizeHeight: big.height / 2, resizeQuality: 'medium' });
+      big.close();
+    }
+    const t = new Texture<ImageBitmap>(im);
+    t.colorSpace = SRGBColorSpace;
+    t.flipY = false;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    t.onUpdate = () => im.close();
+    return t;
+  };
   const src: RouteSource = {
     index: () => bytes('index.bin'),
     bin: (i, j) => bytes(`${i}_${j}.bin?v=${src.version}`),
-    async photo(i, j) {
-      const blob = await (await pull(`${i}_${j}.webp?v=${src.version}`)).blob();
-      const im = await createImageBitmap(blob);
-      const t = new Texture<ImageBitmap>(im);
-      t.colorSpace = SRGBColorSpace;
-      t.flipY = false;
-      t.anisotropy = 4;
-      t.needsUpdate = true;
-      t.onUpdate = () => im.close();
-      return t;
-    },
+    photo: (i, j) => image(`${i}_${j}.webp?v=${src.version}`, false),
+    walls: (i, j) => bytes(`${i}_${j}.wall.bin?v=${src.version}`),
+    wallPhoto: (i, j, small) => image(`${i}_${j}.wall.webp?v=${src.version}`, small),
   };
   return src;
 }
 
-export async function loadTile(src: RouteSource, i: number, j: number, size: number) {
+export async function loadTile(src: RouteSource, i: number, j: number, size: number, walls = false, small = false) {
+  // 建物の写真は飾りなので、取り寄せられなくても街は作る
+  const extra = walls ? Promise.all([src.walls(i, j).then((b) => unpack(b)), src.wallPhoto(i, j, small)]).catch(() => null) : null;
   const [bin, photo] = await Promise.all([src.bin(i, j), src.photo(i, j)]);
   const { head, get } = await unpack<{ names?: Record<string, string> }>(bin);
-  return new TileData(i, j, size, get, head, photo);
+  const t = new TileData(i, j, size, get, head, photo);
+  const w = await extra;
+  if (w?.[1]) t.walls = { get: w[0].get, photo: w[1] };
+  return t;
 }
