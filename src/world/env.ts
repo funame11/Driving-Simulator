@@ -1,26 +1,31 @@
 import {
   AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, DirectionalLight, DynamicDrawUsage, Fog, HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments,
-  Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, PMREMGenerator, Scene, SphereGeometry, Vector3, type Texture, type WebGLRenderer,
+  CircleGeometry, ClampToEdgeWrapping, Float32BufferAttribute, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, PMREMGenerator, Scene, SphereGeometry, Vector3, type Texture, type WebGLRenderer,
 } from 'three';
+import { photo } from '../assets';
 import { canvasTexture, rng, type Quality } from './materials';
 
 export type TimeOfDay = 'day' | 'evening' | 'night';
 export type Weather = 'clear' | 'rain';
 
 interface Mood {
-  top: string; mid: string; low: string; ground: string; cloud: string; cloudAlpha: number;
-  sun: number; sunPower: number; sky: number; bounce: number; ambient: number; fog: number; exposure: number; elevation: number; azimuth: number;
+  photo: string;
+  /** 空の写真の中の太陽の左右位置（0〜1） */
+  sunU: number;
+  /** 空の写真の明るさ */
+  skyGain: number;
+  sun: number; sunPower: number; sky: number; bounce: number; ambient: number; env: number; fog: number; ground: number; exposure: number; elevation: number; azimuth: number;
 }
 
 const MOODS: Record<TimeOfDay, Mood> = {
-  day: { top: '#3f7fc4', mid: '#8dbbe2', low: '#dce9ee', ground: '#8f9a86', cloud: '#ffffff', cloudAlpha: 0.75, sun: 0xfff1da, sunPower: 3.0, sky: 0xbcd6f0, bounce: 0x8d8a78, ambient: 1.25, fog: 0xcfdde4, exposure: 0.95, elevation: 48, azimuth: 35 },
-  evening: { top: '#3c4a7c', mid: '#c2a099', low: '#ffd2a0', ground: '#6f6257', cloud: '#ffb59a', cloudAlpha: 0.7, sun: 0xffc08a, sunPower: 2.5, sky: 0xaeb0cc, bounce: 0x7d7468, ambient: 1.15, fog: 0xd9aa92, exposure: 0.95, elevation: 13, azimuth: 70 },
-  night: { top: '#060b18', mid: '#0d1629', low: '#1c2740', ground: '#10141c', cloud: '#26314a', cloudAlpha: 0.5, sun: 0x8fa9d8, sunPower: 0.28, sky: 0x3a4a6c, bounce: 0x2a2826, ambient: 1.9, fog: 0x121a2b, exposure: 1.1, elevation: 40, azimuth: -60 },
+  day: { photo: 'sky-day', sunU: 0.6, skyGain: 1.12, sun: 0xfff0dc, sunPower: 4.1, sky: 0xc4d6ea, bounce: 0x9a9484, ambient: 0.75, env: 0.8, fog: 0xc6d6e2, ground: 0x7d7c74, exposure: 0.82, elevation: 47, azimuth: 35 },
+  evening: { photo: 'sky-evening', sunU: 0.6, skyGain: 1.1, sun: 0xffb877, sunPower: 3.3, sky: 0xb4bed2, bounce: 0x8a7a66, ambient: 0.75, env: 0.8, fog: 0xc9bda2, ground: 0x6a6052, exposure: 0.86, elevation: 11, azimuth: 70 },
+  night: { photo: '', sunU: 0, skyGain: 1, sun: 0x8fa9d8, sunPower: 0.42, sky: 0x55658a, bounce: 0x4a4238, ambient: 3.0, env: 1.6, fog: 0x1a2233, ground: 0x15181f, exposure: 1.15, elevation: 40, azimuth: -60 },
 };
 const RAIN: Partial<Record<TimeOfDay, Partial<Mood>>> = {
-  day: { top: '#76828c', mid: '#98a3aa', low: '#b9c1c4', cloud: '#7f8a92', sunPower: 0.7, sun: 0xdfe6ea, ambient: 1.5, fog: 0xaab4b9 },
-  evening: { top: '#4a4c5c', mid: '#7b7078', low: '#a88f88', cloud: '#5b5661', sunPower: 0.6, ambient: 1.05, fog: 0x8f8184 },
-  night: { cloud: '#1a2030', sunPower: 0.12, fog: 0x0e1420 },
+  day: { photo: 'sky-rain', skyGain: 1, sunPower: 0.55, sun: 0xdfe6ea, sky: 0xc6ccd2, bounce: 0x85837c, ambient: 1.0, env: 1, fog: 0xa3a8ab, exposure: 0.92 },
+  evening: { photo: 'sky-rain', skyGain: 0.55, sunPower: 0.4, sun: 0xd8c4b4, sky: 0x9a99a4, ambient: 0.9, env: 0.6, fog: 0x6b6968 },
+  night: { sunPower: 0.1, fog: 0x10151e },
 };
 
 /** 空・太陽・霧・雨 */
@@ -32,6 +37,9 @@ export class Environment {
   night = 0;
   wet = false;
   private dome: Mesh<SphereGeometry, MeshBasicMaterial>;
+  /** 遠くの山なみや街並み */
+  private far: Mesh<BufferGeometry, MeshBasicMaterial>;
+  private haze = { value: new Color() };
   private envMap: Texture | null = null;
   private rain: LineSegments | null = null;
   private pools: InstancedMesh | null = null;
@@ -39,10 +47,22 @@ export class Environment {
   private drops = 1400;
 
   constructor(readonly scene: Scene, private renderer: WebGLRenderer) {
-    this.dome = new Mesh(new SphereGeometry(1, 32, 20), new MeshBasicMaterial({ side: BackSide, fog: false, depthWrite: false }));
+    const g = new SphereGeometry(1, 48, 32);
+    // 写真は地平線から上だけなので、下半分には地平線の色をのばす
+    const uv = g.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setY(i, Math.max(0.003, (uv.getY(i) - 0.5) * 2));
+    this.dome = new Mesh(g, new MeshBasicMaterial({ side: BackSide, fog: false, depthWrite: false }));
+    this.dome.material.onBeforeCompile = (sh) => {
+      sh.uniforms.haze = this.haze;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvUp = position.y;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vUp;\nuniform vec3 haze;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, haze, exp(-max(vUp, 0.0) * 13.0) * 0.92);');
+    };
     this.dome.renderOrder = -10;
     this.dome.frustumCulled = false;
-    scene.add(this.dome, this.hemi, this.sun, this.sun.target);
+    this.far = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false }));
+    this.far.renderOrder = -9;
+    this.far.frustumCulled = false;
+    scene.add(this.dome, this.far, this.hemi, this.sun, this.sun.target);
   }
 
   setQuality(q: Quality) {
@@ -59,61 +79,31 @@ export class Environment {
     c.far = 260;
     c.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.04;
+    this.sun.shadow.normalBias = 0.035;
+    this.sun.shadow.radius = q === 'high' ? 1.4 : 1.2;
     this.drops = q === 'low' ? 600 : 1400;
   }
 
-  apply(time: TimeOfDay, weather: Weather, far: number, useEnvMap: boolean) {
+  apply(time: TimeOfDay, weather: Weather, far: number, useEnvMap: boolean, skyline: 'hills' | 'town' = 'town') {
     const m = { ...MOODS[time], ...(weather === 'rain' ? RAIN[time] : null) };
     this.night = time === 'night' ? 1 : time === 'evening' ? 0.45 : 0;
     this.wet = weather === 'rain';
     this.exposure = m.exposure;
-    const tex = canvasTexture(1024, 512, (g) => {
-      const gr = g.createLinearGradient(0, 0, 0, 512);
-      gr.addColorStop(0, m.top);
-      gr.addColorStop(0.36, m.mid);
-      gr.addColorStop(0.495, m.low);
-      gr.addColorStop(0.505, m.ground);
-      gr.addColorStop(1, m.ground);
-      g.fillStyle = gr;
-      g.fillRect(0, 0, 1024, 512);
-      const r = rng(31);
-      if (time === 'night' && weather === 'clear') {
-        for (let i = 0; i < 260; i++) {
-          g.globalAlpha = 0.25 + r() * 0.6;
-          g.fillStyle = '#dfe8ff';
-          g.fillRect(r() * 1024, r() * 215, 1.3, 1.3);
-        }
-      }
-      const blobs = weather === 'rain' ? 30 : 13;
-      for (let i = 0; i < blobs; i++) {
-        const cx = r() * 1024;
-        const cy = (weather === 'rain' ? 40 : 120) + r() * (weather === 'rain' ? 190 : 95);
-        const w = 40 + r() * 90;
-        for (let k = 0; k < 16; k++) {
-          const x = cx + (r() - 0.5) * w * 2;
-          const y = cy + (r() - 0.6) * 16 - (1 - Math.abs(x - cx) / w) * 9;
-          const s = 9 + r() * 22 * (1 - Math.abs(x - cx) / w / 1.3);
-          for (const ox of [-1024, 0, 1024]) {
-            const gg = g.createRadialGradient(x + ox, y, 0, x + ox, y, s);
-            gg.addColorStop(0, m.cloud);
-            gg.addColorStop(1, m.cloud + '00');
-            g.globalAlpha = m.cloudAlpha * 0.42;
-            g.fillStyle = gg;
-            g.fillRect(x + ox - s, y - s * 0.7, s * 2, s * 1.4);
-          }
-        }
-      }
-      g.globalAlpha = 1;
-    });
-    this.dome.material.map?.dispose();
-    this.dome.material.map = tex;
-    this.dome.material.needsUpdate = true;
+    const tex = (m.photo && photo(m.photo)) || this.paintedSky(time === 'night' && weather === 'clear');
+    tex.wrapT = ClampToEdgeWrapping;
+    const dome = this.dome.material;
+    dome.map?.dispose();
+    dome.map = tex;
+    dome.color.setScalar(m.skyGain);
+    dome.needsUpdate = true;
     // 最初に描いて奥行きを書かないので、小さくても必ず背景になる（遠くを切ったミラーにも映る）
     this.dome.scale.setScalar(60);
 
     const el = (m.elevation * Math.PI) / 180;
     const az = (m.azimuth * Math.PI) / 180;
+    // 写真の太陽を、影を作る光の向きに合わせる
+    const phi = m.sunU * Math.PI * 2;
+    this.dome.rotation.y = m.photo ? az - Math.atan2(-Math.cos(phi), Math.sin(phi)) : 0;
     this.sunDir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
     this.sun.color.set(m.sun);
     this.sun.intensity = m.sunPower;
@@ -121,27 +111,71 @@ export class Environment {
     this.hemi.groundColor.set(m.bounce);
     const scene = this.scene;
     const fog = new Color(m.fog);
-    scene.fog = new Fog(fog, weather === 'rain' ? 25 : far * 0.25, weather === 'rain' ? Math.min(far, 420) : far * 0.9);
+    this.haze.value.copy(fog);
+    scene.fog = new Fog(fog, weather === 'rain' ? 20 : far * 0.12, weather === 'rain' ? Math.min(far, 380) : far * 0.96);
     this.hemi.intensity = m.ambient;
+    this.far.geometry.dispose();
+    this.far.geometry = skylineShape(skyline, fog, this.night, weather === 'rain');
 
     this.envMap?.dispose();
     this.envMap = null;
     scene.environment = null;
     if (useEnvMap) {
+      // 車や窓に映る景色。空のほかに、地面とまわりの建物の影も入れておく
       const s = new Scene();
-      const d = new Mesh(new SphereGeometry(50, 24, 16), new MeshBasicMaterial({ map: tex, side: BackSide }));
-      s.add(d);
+      const d = this.dome.clone();
+      const ground = new Mesh(new CircleGeometry(58, 24).rotateX(-Math.PI / 2).translate(0, -1.2, 0), new MeshBasicMaterial({ color: m.ground, fog: false }));
+      const town = new Mesh(skylineShape('near', new Color(m.ground).lerp(fog, 0.25), this.night, false), new MeshBasicMaterial({ vertexColors: true }));
+      s.add(d, ground, town);
       const gen = new PMREMGenerator(this.renderer);
-      this.envMap = gen.fromScene(s, 0.02).texture;
+      this.envMap = gen.fromScene(s, 0.004).texture;
       gen.dispose();
-      d.geometry.dispose();
-      d.material.dispose();
+      for (const o of [ground, town]) {
+        o.geometry.dispose();
+        o.material.dispose();
+      }
       scene.environment = this.envMap;
-      scene.environmentIntensity = 0.55;
-      this.hemi.intensity = m.ambient * 0.6;
+      scene.environmentIntensity = m.env;
+      this.hemi.intensity = m.ambient * 0.45;
     }
     this.setRain(weather === 'rain');
     if (this.pools) this.pools.visible = this.night > 0.6;
+  }
+
+  /** 夜空 */
+  private paintedSky(stars: boolean) {
+    return canvasTexture(1024, 256, (g) => {
+      const gr = g.createLinearGradient(0, 0, 0, 256);
+      gr.addColorStop(0, '#04070f');
+      gr.addColorStop(0.6, '#0b1322');
+      gr.addColorStop(1, '#2b3040');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 1024, 256);
+      const r = rng(31);
+      if (stars) for (let i = 0; i < 420; i++) {
+        g.globalAlpha = 0.15 + r() ** 3 * 0.8;
+        g.fillStyle = r() < 0.2 ? '#ffe9cf' : '#dfe8ff';
+        const d = 0.6 + r() * 0.8;
+        g.fillRect(r() * 1024, r() * 215, d, d);
+      }
+      else {
+        g.globalAlpha = 0.3;
+        for (let i = 0; i < 60; i++) {
+          const x = r() * 1024;
+          const y = r() * 220;
+          const w = 60 + r() * 130;
+          const c = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+          c.addColorStop(0, '#2c3344');
+          c.addColorStop(1, '#2c334400');
+          g.save();
+          g.translate(x, y);
+          g.scale(w, w * 0.25);
+          g.fillStyle = c;
+          g.fillRect(-1, -1, 2, 2);
+          g.restore();
+        }
+      }
+    });
   }
 
   /** 街灯の光だまり */
@@ -196,6 +230,7 @@ export class Environment {
 
   update(focus: Vector3, eye: Vector3, vel: Vector3, time: number) {
     this.dome.position.copy(eye);
+    this.far.position.copy(eye);
     // 影がちらつかないように、影の地図の1画素単位で動かす
     const texel = (this.shadowSize * 2) / this.sun.shadow.mapSize.x;
     const x = Math.round(focus.x / texel) * texel;
@@ -232,4 +267,53 @@ export class Environment {
 export function additive(m: Mesh, opacity: number) {
   const x = m.material as MeshBasicMaterial;
   m.onBeforeRender = (r) => { x.opacity = r.getRenderTarget() ? opacity * 0.15 : opacity; };
+}
+
+/** 地平線に見える山なみ・街並みの影絵。near は映り込み用の近くの建物 */
+function skylineShape(kind: 'hills' | 'town' | 'near', haze: Color, night: number, wet: boolean): BufferGeometry {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const r = rng(kind === 'hills' ? 12 : 7);
+  const R = 55;
+  const quad = (a0: number, a1: number, h0: number, h1: number, c: Color, low: Color) => {
+    const p = (a: number, y: number) => [Math.cos(a) * R, y, Math.sin(a) * R];
+    // 内側から見えるように、時計回りに並べる
+    const v = [[a0, -1.5, low], [a1, h1, c], [a0, h0, c], [a0, -1.5, low], [a1, -1.5, low], [a1, h1, c]] as const;
+    for (const [a, y, k] of v) {
+      pos.push(...p(a, y));
+      col.push(k.r, k.g, k.b);
+    }
+  };
+  if (kind === 'near') {
+    for (let a = 0; a < Math.PI * 2; ) {
+      const w = 0.06 + r() * 0.2;
+      const h = r() < 0.2 ? 0.5 : 4 + r() * 14;
+      const c = haze.clone().multiplyScalar(0.45 + r() * 0.8);
+      quad(a, a + w, h, h, c, c);
+      a += w;
+    }
+  } else {
+    const tint = new Color(night > 0.6 ? 0x0b0f18 : night > 0.2 ? 0x5a5a62 : 0x54708a);
+    const layers = kind === 'hills' ? [[0.7, 4.6], [0.42, 2.9]] : [[0.72, 2.1], [0.5, 1.3]];
+    layers.forEach(([mist, height], l) => {
+      const top = tint.clone().lerp(haze, wet ? 0.93 : mist);
+      const n = 220;
+      const y = (i: number) => {
+        const t = ((i % n) / n) * Math.PI * 2;
+        const wave = Math.sin(t * 3 + l * 2) * 0.35 + Math.sin(t * 7 + 1 + l) * 0.24 + Math.sin(t * 17 + l * 5) * 0.12 + Math.sin(t * 41) * 0.05;
+        return height * Math.max(0.12, 0.62 + wave * 0.75);
+      };
+      if (kind === 'hills' || l === 0) for (let i = 0; i < n; i++) quad((i / n) * Math.PI * 2, ((i + 1) / n) * Math.PI * 2, y(i), y(i + 1), top, haze);
+      else for (let a = 0; a < Math.PI * 2; ) {
+        const w = 0.008 + r() * 0.03;
+        const h = 0.4 + r() ** 3 * 4;
+        quad(a, a + w, h, h, top.clone().multiplyScalar(0.96 + r() * 0.1), haze);
+        a += w;
+      }
+    });
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new Float32BufferAttribute(col, 3));
+  return g;
 }

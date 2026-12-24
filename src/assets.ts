@@ -1,0 +1,33 @@
+import { NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture } from 'three';
+
+// 写真から作った素材（すべて CC0。出典は README）。ビルドすると HTML の中に埋め込まれる。
+const urls = import.meta.glob('./assets/*.webp', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
+const images = new Map<string, HTMLImageElement>();
+
+/** 最初に1回だけ、すべての画像を読み込む。失敗した画像は使わずに続ける */
+export async function loadAssets() {
+  await Promise.all(Object.entries(urls).map(async ([path, url]) => {
+    const im = new Image();
+    im.src = url;
+    try {
+      await im.decode();
+      images.set(path.replace(/^.*\/|\.webp$/g, ''), im);
+    } catch {
+      console.warn('画像を読み込めませんでした', path);
+    }
+  }));
+}
+
+export const photoImage = (name: string) => images.get(name) ?? null;
+
+/** 画像からテクスチャを作る。data: 色ではなく数値として扱う（凹凸など） */
+export function photo(name: string, data = false): Texture | null {
+  const im = images.get(name);
+  if (!im) return null;
+  const t = new Texture(im);
+  t.colorSpace = data ? NoColorSpace : SRGBColorSpace;
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  return t;
+}

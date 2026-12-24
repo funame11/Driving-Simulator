@@ -1,6 +1,9 @@
+import { CylinderGeometry, Matrix4 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { circle, type Collider } from '../physics/ground';
 import type { Approach, NetNode } from '../traffic/network';
 import type { SignalSystem } from '../traffic/signals';
+import type { P3 } from './builder';
 import type { Kit, SignKind } from './kit';
 import { leftOf } from './types';
 
@@ -71,21 +74,45 @@ export function signalPole(k: Kit, sys: SignalSystem, x: number, z: number, yaw:
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   const y = k.h(x, z) + base;
-  const S = k.m.solid;
-  k.b.pole(S, x, y, z, 0.11, 6.1, 0xa9adad, 0.09);
-  const H = y + 5.45;
-  k.b.beam(S, [x, H + 0.25, z], [x + (reach + 0.4) * c, H + 0.35, z - (reach + 0.4) * s], 0.08, 0xa9adad);
+  const M = k.m.metal;
+  const POLE = 0x9da2a2;
+  const at = (o: number, v: number, f = 0): P3 => [x + o * c + f * s, y + v, z - o * s + f * c];
+  k.b.pole(M, x, y, z, 0.15, 0.35, POLE, 0.14, 12);
+  k.b.limb(M, at(0, 0.3), at(0, 6.3), 0.11, 0.085, POLE, 12);
+  const H = 5.45;
+  // 上下2本の腕と、斜めの支え
+  k.b.limb(M, at(0, H + 0.62), at(reach + 0.55, H + 0.42), 0.05, 0.036, POLE, 8);
+  k.b.limb(M, at(0, H - 0.1), at(reach - 0.55, H + 0.02), 0.042, 0.034, POLE, 8);
+  k.b.limb(M, at(reach * 0.45, H + 0.52), at(reach * 0.45, H - 0.04), 0.026, 0.026, POLE, 6);
+  k.b.box(M, ...at(0, 1.2, 0.17), 0.34, 0.62, 0.2, { rot: yaw, color: 0xc4c7c3, bottom: true });
   // 灯器：左から青・黄・赤
-  const hx = x + reach * c;
-  const hz = z - reach * s;
-  k.b.box(S, hx, H - 0.26, hz, 1.28, 0.44, 0.2, { rot: yaw, color: 0xc9cccb, bottom: true });
-  k.b.box(S, hx + 0.105 * s, H - 0.24, hz + 0.105 * c, 1.22, 0.4, 0.02, { rot: yaw, color: 0x1d2021, bottom: true });
+  const [hx, hy, hz] = at(reach, H - 0.24);
+  const shell = 0x6f7575;
+  k.b.box(M, hx, hy, hz, 0.8, 0.42, 0.13, { rot: yaw, color: shell, bottom: true });
+  for (const e of [-0.4, 0.4]) k.b.geo(M, END, new Matrix4().makeRotationY(yaw).setPosition(hx + e * c, hy + 0.21, hz - e * s), shell);
   (['g', 'y', 'r'] as const).forEach((lamp, i) => {
     const o = (i - 1) * 0.39;
-    const lx = hx + o * c + 0.125 * s;
-    const lz = hz - o * s + 0.125 * c;
-    sys.addLamp(group, lamp, lx, H - 0.04, lz, yaw);
-    // ひさし
-    k.b.beam(S, [lx - 0.16 * c, H + 0.13, lz + 0.16 * s], [lx + 0.16 * c + 0.14 * s, H + 0.13, lz - 0.16 * s + 0.14 * c], 0.02, 0x2a2d2e, false);
+    const [lx, ly, lz] = at(reach + o, H - 0.03, 0.072);
+    sys.addLamp(group, lamp, lx, ly, lz, yaw);
+    k.b.geo(M, HOOD, new Matrix4().makeRotationY(yaw).setPosition(lx, ly, lz), 0x3a3f3f);
   });
+  // 歩行者用
+  const [px, py, pz] = at(-0.28, 2.6, 0);
+  k.b.box(M, px, py, pz, 0.34, 0.68, 0.2, { rot: yaw + Math.PI / 2, color: 0x5d6262, bottom: true });
 }
+
+/** 灯器の丸い両端と、筒形のひさし */
+const END = new CylinderGeometry(0.21, 0.21, 0.13, 16).rotateX(Math.PI / 2);
+const HOOD = (() => {
+  const g = new CylinderGeometry(0.172, 0.165, 0.2, 14, 1, true, Math.PI * 0.5 - 0.35, Math.PI + 0.7).rotateX(Math.PI / 2);
+  // 奥の縁が灯火の面に来るように置き、内側も描く
+  g.translate(0, 0, 0.1);
+  const back = g.clone();
+  const i = back.getIndex()!;
+  for (let t = 0; t < i.count; t += 3) {
+    const a = i.getX(t);
+    i.setX(t, i.getX(t + 1));
+    i.setX(t + 1, a);
+  }
+  return mergeGeometries([g, back])!;
+})();

@@ -133,7 +133,7 @@ export class Session {
   }
 
   loadMood(s: Settings) {
-    this.env.apply(s.time, s.weather, this.viewFar, this.quality !== 'low');
+    this.env.apply(s.time, s.weather, this.viewFar, this.quality !== 'low', s.place === 'suburb' ? 'hills' : 'town');
     this.mats!.setMood(this.env.night, this.env.wet);
     this.renderer.toneMappingExposure = this.env.exposure;
     this.camera.far = this.viewFar;
@@ -259,7 +259,7 @@ export class Session {
     w.signals?.update(dt);
     const mid = f.z(f.L / 2); // 車体の中央は車軸の中央と少しずれる
     this.traffic?.update(dt, { x: this.at.x - dx * mid, z: this.at.z - dz * mid, dx, dz, speed: v.speed, length: v.spec.length, width: v.spec.width, blinker: d.hazard ? 0 : d.blinker });
-    this.trafficView?.update(this.env.night, this.env.wet, this.time % 0.72 < 0.38);
+    this.trafficView?.update(this.env.night, this.env.wet, this.time % 0.72 < 0.38, this.eye);
     w.update?.(dt, this.time);
 
     const p = v.power;
@@ -278,6 +278,7 @@ export class Session {
     this.moveCamera(dt, d.look);
     this.vel.set(dx * v.speed, 0, dz * v.speed);
     this.camera.getWorldPosition(this.eye);
+    w.detail?.(this.eye);
     this.env.update(this.at, this.eye, this.vel, this.time);
   }
 

@@ -1,11 +1,9 @@
-import { Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SpotLight, type Material, type MeshLambertMaterial } from 'three';
+import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, PlaneGeometry, SpotLight, type Material } from 'three';
 import type { Vehicle } from '../physics/vehicle';
-import { getQuality, mat } from '../world/materials';
+import { getQuality } from '../world/materials';
 import { Interior } from './interior';
 import { LAYER } from './layers';
-import { BodyFrame, carShape } from './shape';
-
-type Lit = MeshStandardMaterial | MeshLambertMaterial;
+import { BodyFrame, carMaterial, carShape, contactShadow, dropSkin, wheelShape } from './shape';
 
 export interface LampState {
   /** 0 消灯, 1 車幅灯, 2 ロービーム, 3 ハイビーム */
@@ -22,7 +20,7 @@ export class PlayerCar {
   readonly interior: Interior;
   readonly frame: BodyFrame;
   private wheels: Mesh[] = [];
-  private lamps: Record<'head' | 'tail' | 'left' | 'right' | 'back', Lit>;
+  private lamps: Record<'head' | 'tail' | 'left' | 'right' | 'back', MeshBasicMaterial>;
   private beams: SpotLight[] = [];
   private owned: Material[] = [];
 
@@ -32,11 +30,10 @@ export class PlayerCar {
     this.frame = new BodyFrame(spec);
     this.root.matrixAutoUpdate = false;
     const own = <T extends Material>(m: T): T => { this.owned.push(m); return m; };
-    const paint = own(mat({ color, rough: 0.32, metal: 0.2 }));
-    const trim = own(mat({ vertexColors: true, rough: 0.55 }));
-    const glass = own(mat({ color: 0x1c262b, rough: 0.08, metal: 0.3 }));
-    const lamp = (c: number, e: number) => own(mat({ color: c, emissive: e, rough: 0.3 }));
-    this.lamps = { head: lamp(0xd9dde0, 0xfff3d6), tail: lamp(0x7a1210, 0xff1f12), left: lamp(0xb05a10, 0xff8a10), right: lamp(0xb05a10, 0xff8a10), back: lamp(0xc9cccf, 0xffffff) };
+    const paint = own(carMaterial(spec, color, getQuality() === 'high' ? 2 : 1));
+    // 光は、描いてあるランプの上に重ねる
+    const lamp = (c: number) => own(new MeshBasicMaterial({ color: c, transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
+    this.lamps = { head: lamp(0xfff3d6), tail: lamp(0xff2614), left: lamp(0xff9412), right: lamp(0xff9412), back: lamp(0xffffff) };
 
     const put = (g: Mesh['geometry'], m: Material) => {
       const o = new Mesh(g, m);
@@ -45,16 +42,11 @@ export class PlayerCar {
       this.root.add(o);
       return o;
     };
-    put(shape.paint, paint);
-    put(shape.trim, trim);
-    put(shape.glass, glass);
-    put(shape.head, this.lamps.head);
-    put(shape.tail, this.lamps.tail);
-    put(shape.blinkL, this.lamps.left);
-    put(shape.blinkR, this.lamps.right);
-    put(shape.reverse, this.lamps.back);
+    put(shape.body, paint);
+    for (const [g, m] of [[shape.head, 'head'], [shape.tail, 'tail'], [shape.blinkL, 'left'], [shape.blinkR, 'right'], [shape.reverse, 'back']] as const) put(g, this.lamps[m]).receiveShadow = false;
+    const wheel = wheelShape(spec);
     for (const w of vehicle.wheels) {
-      const m = put(shape.wheel, trim);
+      const m = put(wheel, paint);
       m.rotation.order = 'YXZ';
       m.position.set(w.x, spec.tireRadius, w.z);
       this.wheels.push(m);
@@ -62,10 +54,15 @@ export class PlayerCar {
     if (castShadow) {
       // 運転席からの視点でも、車の影は路面に落ちるようにする
       const ghost = own(new MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
-      const s = new Mesh(shape.paint, ghost);
+      const s = new Mesh(shape.body, ghost);
       s.castShadow = true;
       this.root.add(s);
     }
+
+    const under = own(new MeshBasicMaterial({ map: contactShadow(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
+    const blob = new Mesh(new PlaneGeometry(spec.width * 1.42, spec.length * 1.08).rotateX(-Math.PI / 2), under);
+    blob.position.set(0, 0.012, this.frame.z(spec.length / 2));
+    this.root.add(blob);
 
     this.interior = new Interior(spec, paint);
     this.root.add(this.interior.group);
@@ -93,16 +90,19 @@ export class PlayerCar {
       m.rotation.x = flip ? w.spin : -w.spin;
     });
     // 電球らしく、点くのも消えるのも少しだけなめらかに
-    const go = (m: Lit, to: number, speed = 22) => { m.emissiveIntensity += (to - m.emissiveIntensity) * Math.min(1, dt * speed); };
-    go(this.lamps.head, s.lights >= 2 ? 2.6 : s.lights === 1 ? 0.6 : 0);
-    go(this.lamps.tail, s.brake ? 2.2 : s.lights ? 0.45 : 0);
-    go(this.lamps.left, s.left ? 2.2 : 0);
-    go(this.lamps.right, s.right ? 2.2 : 0);
-    go(this.lamps.back, s.reverse ? 1.8 : 0);
+    const go = (m: MeshBasicMaterial, to: number, speed = 22) => {
+      m.opacity += (to - m.opacity) * Math.min(1, dt * speed);
+      m.visible = m.opacity > 0.01;
+    };
+    go(this.lamps.head, s.lights >= 2 ? 1 : s.lights === 1 ? 0.4 : 0);
+    go(this.lamps.tail, s.brake ? 0.95 : s.lights ? 0.32 : 0);
+    go(this.lamps.left, s.left ? 1 : 0);
+    go(this.lamps.right, s.right ? 1 : 0);
+    go(this.lamps.back, s.reverse ? 0.9 : 0);
     const n = this.beams.length;
     for (const l of this.beams) {
       const high = s.lights === 3;
-      l.intensity = s.lights >= 2 ? ((high ? 420 : 210) / n) : 0;
+      l.intensity = s.lights >= 2 ? ((high ? 240 : 78) / n) : 0;
       l.angle = high ? 0.5 : 0.66;
       l.target.position.y = high ? 0.2 : -0.6;
       l.target.position.z = this.frame.z(0) - (high ? 40 : 15);
@@ -113,6 +113,7 @@ export class PlayerCar {
 
   dispose() {
     this.interior.dispose();
+    if (getQuality() === 'high') dropSkin(this.vehicle.spec, 2);
     for (const m of this.owned) m.dispose();
     for (const l of this.beams) l.dispose();
   }

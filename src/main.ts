@@ -1,4 +1,5 @@
 import './style.css';
+import { loadAssets } from './assets';
 import { Sound } from './audio';
 import { Controls, type Action } from './input/controls';
 import type { Gear } from './physics/powertrain';
@@ -421,6 +422,7 @@ function begin() {
 }
 
 try {
+  await loadAssets();
   begin();
 } catch (e) {
   console.error(e);

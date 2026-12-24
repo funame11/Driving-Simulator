@@ -2,9 +2,10 @@ import { Group } from 'three';
 import { box, circle, GRASS, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { Builder, type P3 } from './builder';
+import { market } from './buildings';
 import { building, Kit, WHITE } from './kit';
 import { rng, type Materials } from './materials';
-import { CAR_COLORS, parkedCar } from './props';
+import { CAR_COLORS, parkedCar, placeCars } from './props';
 import { Region, roundRect } from './region';
 import { smooth, type Stall, type World } from './types';
 
@@ -34,7 +35,7 @@ export function buildParking(m: Materials): World {
     for (const o of [-0.62, 0.62]) {
       const sx = x + o * c;
       const sz = z - o * s;
-      b.box(m.solid, sx, 0, sz, 0.55, 0.1, 0.13, { rot: yaw, color: 0xc9c8c2 });
+      b.box(m.concrete, sx, 0, sz, 0.55, 0.1, 0.13, { rot: yaw, color: 0xc9c8c2 });
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
         const key = cell(sx + i, sz + j);
         const l = stops.get(key);
@@ -59,7 +60,7 @@ export function buildParking(m: Materials): World {
   // ---- 地面 ----
   for (let x = -60; x < 60; x += 20) for (let z = -46; z < 46; z += 23) b.poly(m.asphalt, [[x, 0, z + 23], [x + 20, 0, z + 23], [x + 20, 0, z], [x, 0, z]]);
   const flat = (y: number) => (pts: [number, number][]) => pts.map(([x, z]): P3 => [x, y, z]);
-  reg.trace(0.07, (p) => b.poly(m.solid, flat(CURB)(p), { color: 0xb5b4ae, normal: [0, 1, 0] }), (p, q) =>
+  reg.trace(0.07, (p) => b.poly(m.concrete, flat(CURB)(p), { color: 0xb5b4ae, normal: [0, 1, 0] }), (p, q) =>
     b.poly(m.solid, [[p[0], 0, p[1]], [q[0], 0, q[1]], [q[0], CURB, q[1]], [p[0], CURB, p[1]]], { color: 0xa3a29c }));
   reg.trace(0.24, (p) => b.poly(m.grass, flat(CURB + 0.02)(p), { normal: [0, 1, 0] }));
   b.poly(m.grass, [[-300, -0.06, 300], [300, -0.06, 300], [300, -0.06, -300], [-300, -0.06, -300]], { normal: [0, 1, 0] });
@@ -111,7 +112,7 @@ export function buildParking(m: Materials): World {
   // ---- 屋根と柱（西側の列） ----
   for (let i = 0; i <= 5; i++) {
     const x = -35 + i * 5;
-    b.pole(m.solid, x, 0, -31.6, 0.13, 2.9, 0xd9dcdc, 0.13, 10);
+    b.pole(m.metal, x, 0, -31.6, 0.13, 2.9, 0xd9dcdc, 0.13, 10);
     colliders.push(circle(x, -31.6, 0.14, '柱'));
   }
   b.box(m.solid, -22.5, 2.9, -34, 26.4, 0.16, 5.8, { color: 0xc3c9cb, bottom: true });
@@ -132,12 +133,9 @@ export function buildParking(m: Materials): World {
   for (const x of [-9, 9]) k.crosswalk(x < 0 ? -12 : 14, 22.6, Math.PI / 2, 4, 2.6);
 
   // ---- 店舗と周囲 ----
-  const shop = m.facade('shop', 1);
-  b.box(shop, 0, CURB, -43, 78, 7, 7, { wallUv: 6, top: true, color: 0xe8e2d2 });
-  b.box(m.solid, 0, 3.6, -38.7, 60, 0.25, 2, { color: 0xb9482f, bottom: true });
+  market(k);
   colliders.push(box(0, -43, 39, 3.5, 0, '店舗'));
-  k.plate('スーパーマーケット', '#b9482f', '#fff', 0, 5, -39.3, Math.PI * 2, 16, 2);
-  k.plate('入口', '#2f6f4f', '#fff', 0, 2.7, -39.3, 0, 2.4, 0.7);
+  k.plate('スーパーマーケット', '#b9482f', '#fff', 0, 5.2, -39.3, 0, 15, 1.7);
   k.sign('parking', -7.4, 31.4, 0, { h: 2.8, size: 0.9 });
   k.sign('limit20', 7.4, 30.8, Math.PI, { h: 2.1 });
   for (const [x, z, yaw] of [[-37.6, -20, 0], [37.6, -20, Math.PI], [-37.6, 1, 0], [37.6, 1, Math.PI], [-20, 31.4, 0], [24, 31.4, 0]] as const) {
@@ -157,12 +155,20 @@ export function buildParking(m: Materials): World {
     const x = Math.cos(a) * R * 1.1;
     const z = Math.sin(a) * R;
     if (Math.abs(x) < 66 && Math.abs(z) < 62) continue;
-    building(k, x, z, 9 + r() * 8, 8 + r() * 6, r() < 0.65 ? 2 : 4 + ((r() * 5) | 0), i + 300, Math.round(r() * 4) * (Math.PI / 2));
+    building(k, x, z, 9 + r() * 8, 8 + r() * 6, r() < 0.65 ? 2 : 4 + ((r() * 5) | 0), i + 300, Math.round(r() * 4) * (Math.PI / 2), { plain: Math.hypot(x, z) > 120 });
   }
   // 前の道路
   b.poly(m.asphalt, [[-200, -0.03, 54], [200, -0.03, 54], [200, -0.03, 46], [-200, -0.03, 46]]);
   for (const [x, z, hx, hz] of [[0, 47, 60, 0.3], [-57, 0, 0.3, 47], [57, 0, 0.3, 47]]) colliders.push(box(x, z, hx, hz, 0, '敷地の端'));
-  for (const s of [-1, 1]) b.beam(m.solid, [s * 57, 0.9, -46], [s * 57, 0.9, 47], 0.08, 0xdfe2e2);
+  for (const s of [-1, 1]) for (let z = -46; z < 46; z += 23) k.guardPipe([s * 57, z], [s * 57, z + 23], 0xe4e6e3, 0.1);
+  const rr = rng(5);
+  for (let i = 0; i < 26; i++) {
+    const x = (rr() * 2 - 1) * 46;
+    const z = [-28, -9.5, 10.6, 22.6][(rr() * 4) | 0] + (rr() - 0.5) * 3;
+    if (rr() < 0.5) k.crack(x, z, rr() * 6, 2 + rr() * 2);
+    else k.patch(x, z, rr() < 0.5 ? 0 : Math.PI / 2, 1 + rr() * 1.5, 2 + rr() * 5, 0.8);
+  }
+  for (const s of [-1, 1]) for (const z of [-20, 1]) k.hedge(s * 37.6, z, 0, 6, 1, 0.5);
 
   // ---- 通路をゆっくり回る車 ----
   const net = new LaneNet();
@@ -171,8 +177,9 @@ export function buildParking(m: Materials): World {
   net.finalize();
 
   b.finish(root);
+  const detail = placeCars(k, root);
   return {
-    id: 'parking', name: '駐車場', root, colliders, stalls, lamps, lanes: net, signals: null, traffic: 1, far: 380,
+    id: 'parking', name: '駐車場', root, detail, colliders, stalls, lamps, lanes: net, signals: null, traffic: 1, far: 380,
     ground: { height, surface: (x, z) => (reg.dist(x, z) > 0.45 ? GRASS : ROAD) },
     limitAt: () => 20,
     spawns: [

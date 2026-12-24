@@ -1,7 +1,8 @@
 import {
-  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, ShaderChunk, SRGBColorSpace,
-  type Material, type Side, type Texture,
+  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, ShaderChunk, SRGBColorSpace, Vector2,
+  type Material, type Side, type Texture, type WebGLProgramParametersWithUniforms,
 } from 'three';
+import { photo } from '../assets';
 
 export type Quality = 'low' | 'mid' | 'high';
 
@@ -24,6 +25,13 @@ export function rng(seed: number) {
 export interface MatOptions {
   color?: number;
   map?: Texture | null;
+  /** 凹凸 */
+  normal?: Texture | null;
+  bump?: number;
+  /** 緑: ざらつき, 青: 金属らしさ */
+  surface?: Texture | null;
+  /** 空の映り込みの強さ */
+  env?: number;
   rough?: number;
   metal?: number;
   vertexColors?: boolean;
@@ -56,7 +64,10 @@ export function mat(o: MatOptions): MeshStandardMaterial | MeshLambertMaterial {
   };
   return quality === 'low'
     ? new MeshLambertMaterial(common)
-    : new MeshStandardMaterial({ ...common, roughness: o.rough ?? 0.9, metalness: o.metal ?? 0 });
+    : new MeshStandardMaterial({
+      ...common, roughness: o.rough ?? 0.9, metalness: o.metal ?? 0, envMapIntensity: o.env ?? 1,
+      normalMap: o.normal ?? null, normalScale: new Vector2(o.bump ?? 1, o.bump ?? 1), roughnessMap: o.surface ?? null, metalnessMap: o.surface ?? null,
+    });
 }
 
 export function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, repeat = false): CanvasTexture {
@@ -71,81 +82,180 @@ export function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingCon
   return t;
 }
 
-function speckle(g: CanvasRenderingContext2D, s: number, base: string, colors: string[], count: number, size: number, seed: number) {
-  const r = rng(seed);
-  g.fillStyle = base;
-  g.fillRect(0, 0, s, s);
-  for (let i = 0; i < count; i++) {
-    g.fillStyle = colors[(r() * colors.length) | 0];
-    const d = size * (0.5 + r());
-    g.fillRect(r() * s, r() * s, d, d);
-  }
+type Lit = MeshStandardMaterial | MeshLambertMaterial;
+
+/** 地点ごとの座標を使って、材質に模様や汚れを足す。code では vWp（位置）と vWn（向き）が使える */
+export function shade(m: Lit, key: string, o: { head?: string; color?: string; rough?: string; uniforms?: Record<string, { value: unknown }> }) {
+  const run = (sh: WebGLProgramParametersWithUniforms) => {
+    Object.assign(sh.uniforms, o.uniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nvarying vec3 vWn;').replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 wp4 = vec4(transformed, 1.0);
+      vec3 wn3 = objectNormal;
+      #ifdef USE_INSTANCING
+        wp4 = instanceMatrix * wp4;
+        wn3 = mat3(instanceMatrix) * wn3;
+      #endif
+      vWp = (modelMatrix * wp4).xyz;
+      vWn = mat3(modelMatrix) * wn3;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWp;\nvarying vec3 vWn;\n${NOISE}\n${o.head ?? ''}`);
+    if (o.color) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n${o.color}`);
+    if (o.rough) sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${o.rough}`);
+  };
+  m.onBeforeCompile = run;
+  m.customProgramCacheKey = () => key;
+  return m;
 }
+
+const NOISE = `
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+}`;
+
+/** 遠くの葉が消えてしまわないように、縮小したぶん不透明にする */
+const LEAF_ALPHA = `
+  #ifdef USE_MAP
+    vec2 lp = vMapUv * 512.0;
+    float lod = max(0.0, 0.5 * log2(max(dot(dFdx(lp), dFdx(lp)), dot(dFdy(lp), dFdy(lp)))));
+    diffuseColor.a *= 1.0 + lod * 0.32;
+  #endif`;
 
 /** 一つの場所で使う材質のまとまり。昼夜・雨の切り替えもここで行う */
 export class Materials {
-  readonly asphalt;
-  readonly grass;
-  readonly walk;
-  readonly paint;
+  readonly asphalt: Lit;
+  readonly grass: Lit;
+  readonly walk: Lit;
+  readonly paint: Lit;
   /** 色を頂点に持たせた、一般的な部品用 */
-  readonly solid;
-  readonly foliage;
+  readonly solid: Lit;
+  /** 塗装した金属の柱など、少しつやのある部品 */
+  readonly metal: Lit;
+  /** 塗り壁・サイディング。uv は 1 = 4m */
+  readonly wall: Lit;
+  readonly concrete: Lit;
+  /** 路面のすぐ上に重ねるコンクリートの帯 */
+  readonly gutter: Lit;
+  readonly roof: Lit;
+  readonly bark: Lit;
+  readonly foliage: Lit;
+  /** 山を覆う森 */
+  readonly forest: Lit;
   /** 葉の束の絵を貼った板 */
-  readonly leaves;
+  readonly leaves: Lit;
+  readonly cedar: Lit;
+  readonly tuft: Lit;
   /** 起伏のある地面（色むらを頂点に持つ） */
-  readonly terrain;
-  readonly glass;
+  readonly terrain: Lit;
+  readonly glass: Lit;
   readonly glow: MeshBasicMaterial;
+  /** 車の塗装と、それ以外の部品 */
   private list: Material[] = [];
-  private facades = new Map<string, MeshStandardMaterial | MeshLambertMaterial>();
+  private facades = new Map<string, Lit>();
   private signs = new Map<string, Material>();
+  private wet = { value: 0 };
   night = 0;
 
   constructor() {
-    const asphaltTex = canvasTexture(256, 256, (g) => {
-      speckle(g, 256, '#5a5c5f', ['#515356', '#636568', '#4b4d50', '#6b6d70', '#575a5d'], 9000, 1.8, 3);
-      const r = rng(8);
-      g.globalAlpha = 0.1;
-      for (let i = 0; i < 10; i++) {
-        g.fillStyle = r() > 0.5 ? '#3c3e40' : '#7a7c7e';
-        g.beginPath();
-        g.ellipse(r() * 256, r() * 256, 20 + r() * 46, 10 + r() * 30, r() * 3, 0, 7);
-        g.fill();
-      }
-    }, true);
-    const grassTex = canvasTexture(256, 256, (g) => speckle(g, 256, '#6d8a4a', ['#5f7c3f', '#7d9a56', '#567338', '#89a45f', '#72884a'], 9000, 2.6, 5), true);
-    const walkTex = canvasTexture(128, 128, (g) => {
-      speckle(g, 128, '#a9a69f', ['#a19e97', '#b2afa8', '#9c9992'], 900, 2, 9);
-      g.strokeStyle = 'rgba(80,78,72,.35)';
-      g.lineWidth = 1.5;
-      for (let y = 0; y < 128; y += 32) for (let x = 0; x < 128; x += 64) g.strokeRect(x + ((y / 32) % 2) * 32, y, 64, 32);
-    }, true);
-    this.asphalt = this.own(mat({ map: asphaltTex, rough: 0.94 }));
-    this.grass = this.own(mat({ map: grassTex, rough: 1 }));
-    this.walk = this.own(mat({ map: walkTex, rough: 0.95 }));
-    this.paint = this.own(mat({ vertexColors: true, rough: 0.8, layer: 2 }));
-    this.solid = this.own(mat({ vertexColors: true, rough: 0.8 }));
-    this.terrain = this.own(mat({ map: grassTex, vertexColors: true, rough: 1 }));
-    this.foliage = this.own(mat({ vertexColors: true, rough: 1 }));
-    const leafTex = canvasTexture(256, 256, (g) => {
-      const r = rng(17);
-      for (let i = 0; i < 420; i++) {
-        const a = r() * Math.PI * 2;
-        const d = Math.sqrt(r()) * 104 * (0.72 + 0.28 * Math.abs(Math.sin(a * 2.5 + 1)));
-        const v = Math.round(150 + r() * 105 - (d / 104) * 10);
-        g.fillStyle = `rgb(${v - 12 + r() * 20},${v},${v - 34})`;
-        g.beginPath();
-        g.ellipse(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 6 + r() * 7, 3.5 + r() * 3.5, r() * 3.2, 0, 7);
-        g.fill();
-      }
-    });
-    this.leaves = this.own(mat({ map: leafTex, vertexColors: true, rough: 1, alphaTest: 0.4, side: DoubleSide }));
-    // 板の向きではなく、木の丸みに沿った向きで明るさを決める
-    this.leaves.onBeforeCompile = (sh) => {
-      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+    const fine = quality !== 'low';
+    const n = (name: string) => (fine ? photo(name, true) : null);
+    this.asphalt = this.own(shade(mat({ map: photo('asphalt'), color: photo('asphalt') ? 0xffffff : 0x6a6c6e, normal: n('asphalt-n'), bump: 0.7, rough: 0.92 }), 'asphalt', {
+      uniforms: { wet: this.wet },
+      head: 'uniform float wet;',
+      color: `
+        float big = vnoise(vWp.xz * 0.11) * 0.6 + vnoise(vWp.xz * 0.43 + 7.0) * 0.4;
+        #ifdef USE_MAP
+          diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv.yx * 0.37 + 0.31).rgb, 0.45);
+        #endif
+        diffuseColor.rgb *= 0.86 + 0.24 * big;
+        float oil = smoothstep(0.72, 0.9, vnoise(vWp.xz * 0.9 + 31.0)) * 0.1;
+        diffuseColor.rgb *= (1.0 - oil) * mix(1.0, 0.55, wet);`,
+      rough: `
+        float pud = smoothstep(0.42, 0.72, vnoise(vWp.xz * 0.33) * 0.7 + vnoise(vWp.xz * 1.7) * 0.3);
+        roughnessFactor = mix(roughnessFactor, mix(0.42, 0.06, pud), wet);`,
+    }));
+    const lawn = `
+      #ifdef USE_MAP
+        vec3 g2 = texture2D(map, vMapUv.yx * 0.23 + 0.17).rgb;
+        diffuseColor.rgb = mix(diffuseColor.rgb, g2 * diffuse, 0.5);
+      #endif
+      float gb = vnoise(vWp.xz * 0.06) * 0.55 + vnoise(vWp.xz * 0.31 + 3.0) * 0.45;
+      diffuseColor.rgb *= mix(vec3(0.82, 0.86, 0.72), vec3(1.18, 1.06, 0.98), gb);`;
+    this.grass = this.own(shade(mat({ map: photo('grass'), color: photo('grass') ? 0xd2d2b4 : 0x6d8a4a, rough: 1, env: 0.4 }), 'grass', { color: lawn }));
+    this.terrain = this.own(shade(mat({ map: photo('grass'), color: photo('grass') ? 0xffffff : 0x7a9455, vertexColors: true, rough: 1, env: 0.4 }), 'terrain', { color: lawn.replace('* diffuse', '* vColor.rgb') }));
+    this.walk = this.own(shade(mat({ map: photo('paver'), color: photo('paver') ? 0xffffff : 0xa9a69f, vertexColors: true, normal: n('paver-n'), rough: 0.9 }), 'walk', {
+      uniforms: { wet: this.wet },
+      head: 'uniform float wet;',
+      color: 'diffuseColor.rgb *= (0.88 + 0.2 * vnoise(vWp.xz * 0.5)) * mix(1.0, 0.68, wet);',
+      rough: 'roughnessFactor = mix(roughnessFactor, 0.35, wet);',
+    }));
+    this.paint = this.own(shade(mat({ map: photo('asphalt'), vertexColors: true, rough: 0.75, layer: 2 }), 'paint', {
+      color: `
+        // 塗装のかすれ。粒の出っぱったところから剥げていく
+        #ifdef USE_MAP
+          float gr = texture2D(map, vWp.xz * 0.61).g;
+          float worn = smoothstep(0.42, 0.8, vnoise(vWp.xz * 1.3) * 0.62 + vnoise(vWp.xz * 6.0) * 0.38);
+          float chip = smoothstep(0.17, 0.2, gr + worn * 0.13 - 0.06) * worn;
+          diffuseColor.rgb = vColor.rgb * (0.9 + 0.1 * vnoise(vWp.xz * 3.0)) * (0.8 + gr);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17), clamp(chip, 0.0, 1.0) * 0.72);
+        #endif`,
+    }));
+    const dust = `
+      #ifdef USE_MAP
+        vec3 wn = abs(normalize(vWn));
+        vec2 du = wn.y > 0.7 ? vWp.xz : wn.x > wn.z ? vWp.zy : vWp.xy;
+        vec3 dt = texture2D(map, du * 0.29).rgb;
+        diffuseColor.rgb = diffuse * vColor.rgb * (0.42 + dt * 1.28);
+      #endif`;
+    this.solid = this.own(shade(mat({ map: photo('concrete'), vertexColors: true, rough: 0.82 }), 'solid', { color: dust }));
+    this.metal = this.own(mat({ vertexColors: true, rough: 0.42, metal: 0.25 }));
+    this.wall = this.own(shade(mat({ map: photo('plaster'), vertexColors: true, rough: 0.86 }), 'wall', {
+      color: `
+        // 雨だれと、下のほうの汚れ
+        float wx = abs(vWn.x) > abs(vWn.z) ? vWp.z : vWp.x;
+        float streak = vnoise(vec2(wx * 2.6, vWp.y * 0.22)) * 0.6 + vnoise(vec2(wx * 7.0, vWp.y * 0.35)) * 0.4;
+        diffuseColor.rgb *= 0.9 + 0.13 * streak;`,
+    }));
+    this.concrete = this.own(shade(mat({ map: photo('concrete'), vertexColors: true, rough: 0.9 }), 'solid', { color: dust }));
+    this.gutter = this.own(shade(mat({ map: photo('concrete'), vertexColors: true, rough: 0.9, layer: 1 }), 'solid', { color: dust }));
+    this.roof = this.own(mat({ map: photo('roof'), vertexColors: true, normal: n('roof-n'), rough: 0.6 }));
+    this.bark = this.own(mat({ map: photo('bark'), vertexColors: true, rough: 0.95 }));
+    this.foliage = this.own(shade(mat({ map: photo('leafwall'), vertexColors: true, rough: 0.9, env: 0.35 }), 'foliage', {
+      color: `
+        #ifdef USE_MAP
+          vec3 fn = abs(normalize(vWn));
+          vec2 fu = fn.y > 0.6 ? vWp.xz : fn.x > fn.z ? vWp.zy : vWp.xy;
+          diffuseColor.rgb = diffuse * vColor.rgb * texture2D(map, fu * 0.42).rgb * vec3(1.32, 1.18, 1.3);
+        #endif`,
+    }));
+    this.forest = this.own(shade(mat({ map: photo('leafwall'), vertexColors: true, rough: 1, env: 0.3 }), 'forest', {
+      color: `
+        // 遠くの山の木々。大きな模様は木の1本ずつ、小さな模様は葉
+        #ifdef USE_MAP
+          vec3 big = texture2D(map, vWp.xz * 0.045).rgb;
+          vec3 small = texture2D(map, vec2(vWp.x + vWp.z, vWp.y + vWp.x * 0.3) * 0.16).rgb;
+          float crownS = smoothstep(0.02, 0.2, big.g);
+          diffuseColor.rgb = diffuse * vColor.rgb * mix(small, big, 0.5) * (0.4 + 0.75 * crownS) * vec3(1.0, 0.86, 1.05);
+          diffuseColor.rgb *= mix(vec3(0.62, 0.8, 0.72), vec3(1.12, 1.05, 0.8), smoothstep(0.35, 0.65, vnoise(vWp.xz * 0.035) * 0.7 + vnoise(vWp.xz * 0.16) * 0.3));
+        #endif`,
+    }));
+    const leafy = (map: Texture | null, key: string) => {
+      const m = this.own(mat({ map, vertexColors: true, rough: 0.72, alphaTest: 0.42, side: DoubleSide, env: 0.35 }));
+      m.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader
+          // 板の向きではなく、木の丸みに沿った向きで明るさを決める
+          .replace('#include <normal_fragment_begin>', ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
+          .replace('#include <alphatest_fragment>', `${LEAF_ALPHA}\n#include <alphatest_fragment>`)
+          // 日の光が葉を透ける感じ
+          .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.10, 0.12, 0.03);');
+      };
+      m.customProgramCacheKey = () => key;
+      return m;
     };
-    this.glass = this.own(mat({ color: 0x9fc0cc, rough: 0.12, metal: 0.4 }));
+    this.leaves = leafy(photo('leaves'), 'leaf');
+    this.cedar = leafy(photo('cedar'), 'leaf');
+    this.tuft = leafy(photo('tuft'), 'leaf');
+    this.glass = this.own(mat({ color: 0x4d6068, rough: 0.06, metal: 0.75 }));
     this.glow = this.own(new MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
   }
 
@@ -154,53 +264,45 @@ export class Materials {
     return m;
   }
 
-  /** 窓のある壁。夜は一部の窓に明かりがつく */
-  facade(kind: 'office' | 'flat' | 'house' | 'shop', seed: number) {
-    const key = `${kind}${seed}`;
+  /** 写真から作ったビルの壁 */
+  facadePhoto(kind: 'brick' | 'column' | 'band' | 'curtain') {
+    let m = this.facades.get(kind);
+    if (m) return m;
+    const fine = quality !== 'low';
+    const em = photo(`f-${kind}-e`);
+    m = this.own(mat({
+      map: photo(`f-${kind}`), vertexColors: true, normal: fine ? photo(`f-${kind}-n`, true) : null, surface: fine ? photo(`f-${kind}-r`, true) : null,
+      rough: fine ? 1 : 0.6, metal: fine ? 0.85 : 0, emissive: em ? 0xffffff : 0x000000, emissiveMap: em ?? undefined, env: 1.1,
+    }));
+    this.lit(m);
+    this.facades.set(kind, m);
+    return m;
+  }
+
+  /** 絵で描いた壁や窓。draw は 'color' 'surface'（緑=ざらつき, 青=金属） 'light'（夜の明かり）の3回呼ばれる */
+  painted(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D, pass: 'color' | 'surface' | 'light') => void) {
     let m = this.facades.get(key);
     if (m) return m;
-    const cell = 64;
-    const n = 4;
-    const paint = (g: CanvasRenderingContext2D, lit: boolean) => {
-      const r = rng(seed * 77 + 5);
-      g.fillStyle = lit ? '#000' : '#fff';
-      g.fillRect(0, 0, 256, 256);
-      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-        const x = i * cell;
-        const y = j * cell;
-        const on = r() < 0.42;
-        const warm = r() < 0.7 ? '#ffd9a0' : '#e8f0ff';
-        const win = (a: number, b: number, w: number, h: number) => {
-          g.fillStyle = lit ? (on ? warm : '#000') : ['#566a76', '#627885', '#4a5b66'][(r() * 3) | 0];
-          g.fillRect(x + a, y + b, w, h);
-          if (!lit) {
-            g.fillStyle = 'rgba(255,255,255,.16)';
-            g.beginPath();
-            g.moveTo(x + a, y + b);
-            g.lineTo(x + a + w * 0.6, y + b);
-            g.lineTo(x + a, y + b + h * 0.8);
-            g.fill();
-          }
-        };
-        if (kind === 'office') win(3, 12, 58, 36);
-        else if (kind === 'flat') {
-          win(9, 16, 46, 34);
-          if (!lit) {
-            g.fillStyle = 'rgba(0,0,0,.07)';
-            g.fillRect(x + 2, y + 44, 60, 14);
-            g.fillStyle = 'rgba(0,0,0,.2)';
-            g.fillRect(x + 2, y + 58, 60, 3);
-          }
-        } else win(16, 18, 32, 28);
-      }
+    const tex = (pass: 'color' | 'surface' | 'light') => {
+      const t = canvasTexture(w, h, (g) => {
+        if (pass !== 'color') {
+          g.fillStyle = pass === 'surface' ? '#00d900' : '#000';
+          g.fillRect(0, 0, w, h);
+        }
+        draw(g, pass);
+      }, true);
+      if (pass === 'surface') t.colorSpace = '';
+      return t;
     };
-    const map = canvasTexture(256, 256, (g) => paint(g, false), true);
-    const em = canvasTexture(256, 256, (g) => paint(g, true), true);
-    m = this.own(mat({ map, vertexColors: true, emissive: 0xffffff, emissiveMap: em, rough: 0.85 }));
-    m.emissiveIntensity = this.night * 0.9;
-    m.userData.window = true;
+    m = this.own(mat({ map: tex('color'), vertexColors: true, surface: quality === 'low' ? null : tex('surface'), rough: quality === 'low' ? 0.8 : 1, metal: quality === 'low' ? 0 : 1, emissive: 0xffffff, emissiveMap: tex('light'), env: 1.1 }));
+    this.lit(m);
     this.facades.set(key, m);
     return m;
+  }
+
+  private lit(m: Lit) {
+    m.userData.window = true;
+    m.emissiveIntensity = this.night * 0.9;
   }
 
   /** 標識や看板の面 */
@@ -223,6 +325,16 @@ export class Materials {
     return m;
   }
 
+  /** 路面に貼る絵 */
+  decal(key: string, size: number, draw: (g: CanvasRenderingContext2D) => void) {
+    let m = this.signs.get(`d:${key}`) as Lit | undefined;
+    if (!m) {
+      m = this.own(mat({ map: canvasTexture(size, size, draw), vertexColors: true, transparent: true, depthWrite: false, rough: 0.85, layer: 1 }));
+      this.signs.set(`d:${key}`, m);
+    }
+    return m;
+  }
+
   setMood(night: number, wet: boolean) {
     this.night = night;
     for (const m of this.list) {
@@ -231,14 +343,12 @@ export class Materials {
       if (m.userData.window) x.emissiveIntensity = night * 0.9;
       if (m.userData.sign) x.emissiveIntensity = 0.12 + night * 0.35;
     }
-    this.asphalt.color.set(wet ? 0x8b9096 : 0xffffff);
-    if ('roughness' in this.asphalt) this.asphalt.roughness = wet ? 0.35 : 0.94;
-    this.walk.color.set(wet ? 0xb4b6b8 : 0xffffff);
+    this.wet.value = wet ? 1 : 0;
   }
 
   dispose() {
     for (const m of this.list) {
-      for (const k of ['map', 'emissiveMap'] as const) (m as MeshStandardMaterial)[k]?.dispose();
+      for (const k of ['map', 'emissiveMap', 'normalMap', 'roughnessMap'] as const) (m as MeshStandardMaterial)[k]?.dispose();
       m.dispose();
     }
   }

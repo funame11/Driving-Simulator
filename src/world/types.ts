@@ -1,4 +1,4 @@
-import type { Group } from 'three';
+import type { Group, Vector3 } from 'three';
 import type { Collider, Ground } from '../physics/ground';
 import type { LaneNet } from '../traffic/lanes';
 import type { SignalSystem } from '../traffic/signals';
@@ -25,6 +25,8 @@ export interface World {
   id: string;
   name: string;
   root: Group;
+  /** 目の位置に合わせて、停めた車の細かさを切り替える */
+  detail?: (eye: Vector3) => void;
   ground: Ground;
   colliders: Collider[];
   spawns: Spawn[];

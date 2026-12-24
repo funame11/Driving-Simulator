@@ -4,6 +4,7 @@ import { LaneNet } from '../traffic/lanes';
 import { buildNetwork, type NetEdge, type NetNode } from '../traffic/network';
 import { SignalSystem } from '../traffic/signals';
 import { Builder, type P3 } from './builder';
+import { schoolHouse } from './buildings';
 import { building, Kit, WHITE, YELLOW } from './kit';
 import { rng, type Materials } from './materials';
 import { Region, roundRect, turtle } from './region';
@@ -78,7 +79,7 @@ export function buildSchool(m: Materials): World {
   quad(-8, -56, 82, 58, 2);
   const fine = (x: number, z: number) => x > -54 && x < -8 && z > 6 && z < 30;
   const CONC = 0xb5b4ae;
-  reg.trace(0.07, (pts) => b.poly(m.solid, pts.map(([x, z]): P3 => [x, elev(x, z) + CURB, z]), { color: CONC, normal: [0, 1, 0] }), (p, q) => {
+  reg.trace(0.07, (pts) => b.poly(m.concrete, pts.map(([x, z]): P3 => [x, elev(x, z) + CURB, z]), { color: CONC, normal: [0, 1, 0] }), (p, q) => {
     b.poly(m.solid, [[p[0], elev(...p), p[1]], [q[0], elev(...q), q[1]], [q[0], elev(...q) + CURB, q[1]], [p[0], elev(...p) + CURB, p[1]]], { color: 0xa3a29c });
   }, fine);
   reg.trace(0.24, (pts) => b.poly(m.grass, pts.map(([x, z]): P3 => [x, elev(x, z) + CURB + 0.02, z]), { normal: [0, 1, 0] }), undefined, fine);
@@ -176,16 +177,15 @@ export function buildSchool(m: Materials): World {
     stalls.push({ x, z: 43.4, yaw: Math.PI / 2, width: 3.2, length: 7.2 });
   }
   k.sign('start', 0, 47.2, Math.PI, { h: 2.2, size: 0.9 });
-  building(k, 0, 52.5, 34, 7, 2, 5);
+  schoolHouse(k);
   colliders.push(box(0, 52.5, 17, 3.5, 0, '校舎'));
-  b.box(m.solid, 0, 3.1, 48, 36, 0.18, 3, { color: 0xb8463a, bottom: true });
 
   // ---- フェンス、木、街灯 ----
   const F = { x: 74, z: 49.5 };
   const fence = (x0: number, z0: number, x1: number, z1: number) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
     const n = Math.round(len / 3);
-    for (let i = 0; i <= n; i++) b.pole(m.solid, x0 + ((x1 - x0) * i) / n, CURB, z0 + ((z1 - z0) * i) / n, 0.035, 1.4, 0x8fa39a, 0.035, 5);
+    for (let i = 0; i <= n; i++) b.pole(m.metal, x0 + ((x1 - x0) * i) / n, CURB, z0 + ((z1 - z0) * i) / n, 0.035, 1.4, 0x8fa39a, 0.035, 5);
     for (const h of [0.35, 0.85, 1.35]) b.beam(m.solid, [x0, h, z0], [x1, h, z1], 0.035, 0x9db0a8);
     colliders.push(box((x0 + x1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0) / 2 + 0.1, Math.abs(z1 - z0) / 2 + 0.1, 0, 'フェンス'));
   };
@@ -210,6 +210,16 @@ export function buildSchool(m: Materials): World {
     k.streetLight(x, z, yaw, lamps);
     colliders.push(circle(x, z, 0.12, '街灯'));
   }
+  const rr = rng(8);
+  for (let i = 0; i < 90; i++) {
+    const x = (rr() - 0.5) * 124;
+    const z = (rr() - 0.5) * 78;
+    const e = reg.dist(x, z);
+    if (e < -1.2 && Math.abs(x - rx) > 5) {
+      if (rr() < 0.55) k.crack(x, z, rr() * 6, 1.6 + rr() * 2);
+      else k.patch(x, z, rr() < 0.5 ? 0 : Math.PI / 2, 0.8 + rr(), 1.5 + rr() * 2.5, 0.8);
+    } else if (e > 0.6 && elev(x, z) < 0.05) for (let q = 0; q < 3; q++) k.grass(x + rr(), z + rr(), 0.28 + rr() * 0.2, rr);
+  }
   // まわりの街並み
   for (let i = 0; i < 74; i++) {
     const a = r() * Math.PI * 2;
@@ -217,7 +227,7 @@ export function buildSchool(m: Materials): World {
     const x = Math.cos(a) * R * 1.15;
     const z = Math.sin(a) * R;
     if (Math.abs(x) < 88 && Math.abs(z) < 66) continue;
-    building(k, x, z, 8 + r() * 7, 7 + r() * 5, r() < 0.75 ? 2 : 4 + ((r() * 4) | 0), i + 100, Math.round(r() * 4) * (Math.PI / 2));
+    building(k, x, z, 8 + r() * 7, 7 + r() * 5, r() < 0.75 ? 2 : 4 + ((r() * 4) | 0), i + 100, Math.round(r() * 4) * (Math.PI / 2), { plain: Math.hypot(x, z) > 140 });
   }
   for (let i = 0; i < 70; i++) {
     const a = r() * Math.PI * 2;

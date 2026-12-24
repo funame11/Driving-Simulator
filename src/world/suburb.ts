@@ -2,8 +2,9 @@ import { Group, Vector3 } from 'three';
 import { box, circle, GRASS, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { Builder, type P3 } from './builder';
+import { homestead } from './buildings';
 import { building, Kit, WHITE, YELLOW } from './kit';
-import { rng, type Materials } from './materials';
+import { getQuality, rng, type Materials } from './materials';
 import { leftOf, smooth, type World } from './types';
 
 type Pt = [number, number];
@@ -334,7 +335,7 @@ export function buildSuburb(m: Materials): World {
   const k = new Kit(b, m, height);
 
   // ---- 地形 ----
-  const STEP = m.solid.type === 'MeshLambertMaterial' ? 14 : 10;
+  const STEP = getQuality() === 'low' ? 14 : 10;
   const LX = 1040;
   const LZ = 760;
   const nx = Math.ceil((LX * 2) / STEP) + 1;
@@ -351,7 +352,7 @@ export function buildSuburb(m: Materials): World {
     const x = i * STEP;
     const z = j * STEP;
     const n = 0.5 + 0.25 * Math.sin(x / 63 + Math.sin(z / 47) * 1.7) + 0.25 * Math.sin(z / 81 + Math.cos(x / 39) * 1.3);
-    return [0.78 + 0.22 * n, 0.86 + 0.12 * n, 0.68 + 0.2 * n];
+    return [0.62 + 0.24 * n, 0.66 + 0.14 * n, 0.5 + 0.18 * n];
   };
   const at = (i: number, j: number): P3 => [-LX + i * STEP, H[j * nx + i], -LZ + j * STEP];
   const nrm = (i: number, j: number): [number, number, number] => {
@@ -362,6 +363,29 @@ export function buildSuburb(m: Materials): World {
   };
   for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
     b.mesh(m.terrain, [at(i, j + 1), at(i + 1, j + 1), at(i + 1, j), at(i, j)], [nrm(i, j + 1), nrm(i + 1, j + 1), nrm(i + 1, j), nrm(i, j)], [tone(i, j + 1), tone(i + 1, j + 1), tone(i + 1, j), tone(i, j)]);
+  }
+  // 道から離れた山は、木々のこんもりした面で覆う
+  const wood = (x: number, z: number) => {
+    const flat = Math.min(smooth(225, 262, Math.abs(x)) + smooth(-95, -58, -z) + smooth(SR + 62, SR + 95, z), 1);
+    return flat <= 0 ? 0 : smooth(17, 33, map.edge(x, z)) * flat;
+  };
+  const crown = new Float32Array(nx * nz);
+  const cr = rng(91);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const w = wood(-LX + i * STEP, -LZ + j * STEP);
+    crown[j * nx + i] = w > 0.02 ? H[j * nx + i] - 1.5 + w * (6 + cr() * 5.5) : -99;
+  }
+  const top = (i: number, j: number): P3 => [-LX + i * STEP, crown[j * nx + i] < -90 ? H[j * nx + i] - 1.5 : crown[j * nx + i], -LZ + j * STEP];
+  const topN = (i: number, j: number): [number, number, number] => {
+    const e = (a: number, c: number) => top(Math.max(0, Math.min(nx - 1, a)), Math.max(0, Math.min(nz - 1, c)))[1];
+    const v = new Vector3(e(i - 1, j) - e(i + 1, j), 2 * STEP, e(i, j - 1) - e(i, j + 1)).normalize();
+    return [v.x, v.y, v.z];
+  };
+  const leaf: P3 = [1, 1, 1];
+  for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const q = [[i, j + 1], [i + 1, j + 1], [i + 1, j], [i, j]] as const;
+    if (q.every(([a, c]) => crown[c * nx + a] < -90)) continue;
+    b.mesh(m.forest, q.map(([a, c]) => top(a, c)), q.map(([a, c]) => topN(a, c)), [leaf, leaf, leaf, leaf]);
   }
 
   // ---- 路面と路肩の斜面 ----
@@ -444,8 +468,8 @@ export function buildSuburb(m: Materials): World {
       const A = f(q);
       const B2 = f(p);
       if (skip(q) || skip(p) || map.edge(A[0], A[2], road) < 0.8 || map.edge(B2[0], B2[2], road) < 0.8) continue;
-      b.beam(m.solid, [A[0], A[1] + y - 0.08, A[2]], [B2[0], B2[1] + y - 0.08, B2[2]], 0.24, 0xe3e6e6);
-      b.pole(m.solid, A[0], A[1] - 0.2, A[2], 0.06, y + 0.25, 0xb9bfc0, 0.06, 5);
+      k.wBeam(A, B2, y, label === '中央分離帯');
+      b.pole(m.metal, A[0], A[1] - 0.2, A[2], 0.065, y + 0.28, 0xc3c8c8, 0.065, 7);
       const len = Math.hypot(B2[0] - A[0], B2[2] - A[2]);
       colliders.push(box((A[0] + B2[0]) / 2, (A[2] + B2[2]) / 2, 0.13, len / 2 + 0.1, Math.atan2(B2[0] - A[0], B2[2] - A[2]), label));
     }
@@ -474,10 +498,10 @@ export function buildSuburb(m: Materials): World {
   const gantry = (s: number, text: string, w = 5.2, h = 2.4) => {
     const p = beside(hwy, s, hwHalf + 1.6);
     const y = height(p.x, p.z);
-    b.pole(m.solid, p.x, y, p.z, 0.2, 7.4, 0x9aa19f, 0.17);
+    b.pole(m.metal, p.x, y, p.z, 0.2, 7.4, 0xb9bebd, 0.17, 12);
     const c = Math.cos(p.yaw);
     const n = Math.sin(p.yaw);
-    for (const o of [5.4, 7]) b.beam(m.solid, [p.x, y + o, p.z], [p.x + 6.4 * c, y + o, p.z - 6.4 * n], 0.14, 0x9aa19f);
+    for (const o of [5.4, 7]) b.beam(m.metal, [p.x, y + o, p.z], [p.x + 6.4 * c, y + o, p.z - 6.4 * n], 0.14, 0xb9bebd);
     k.plate(text, '#0a7a4b', '#fff', p.x + 4.2 * c, y + 5, p.z - 4.2 * n, p.yaw, w, h);
     post(p.x, p.z, 0.22, '標識の柱');
   };
@@ -565,9 +589,13 @@ export function buildSuburb(m: Materials): World {
     for (let i = 0, t = 0; i < n && t < 200; t++) {
       const x = x0 + r() * (x1 - x0);
       const z = z0 + r() * (z1 - z0);
-      if (!clear(x, z, 8.5) || !colliders.every((c) => c.label !== '民家' || Math.hypot(c.x - x, c.z - z) > 18)) continue;
-      building(k, x, z, 9 + r() * 4, 7 + r() * 3, 2, seed++, r() < 0.5 ? 0 : Math.PI / 2);
-      colliders.push(box(x, z, 6, 5, 0, '民家'));
+      if (!clear(x, z, 12.5) || !colliders.every((c) => c.label !== '民家' || Math.hypot(c.x - x, c.z - z) > 18)) continue;
+      const [w, d] = [9 + r() * 4, 7 + r() * 3];
+      const turn = r() < 0.5 ? 0 : Math.PI / 2;
+      building(k, x, z, w, d, 2, seed, turn);
+      for (const [wx, wz, half, yaw] of homestead(k, x, z, turn, seed)) colliders.push(box(wx, wz, 0.12, half, yaw, '塀'));
+      seed++;
+      colliders.push(box(x, z, w / 2, d / 2, turn, '民家'));
       i++;
     }
   for (let i = 0; i < 26; i++) {
@@ -577,9 +605,23 @@ export function buildSuburb(m: Materials): World {
     const d = 26;
     if (![[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].every(([a, c]) => clear(x + (a * w) / 2, z + (c * d) / 2, 5))) continue;
     const y = Math.max(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => height(x + (a * w) / 2, z + (c * d) / 2))) + 0.1;
-    const col = [0x9db552, 0xb9b45a, 0x86a24a, 0x8d7a58][(r() * 4) | 0];
-    b.box(m.solid, x, y - 1.4, z, w, 1.4, d, { color: col, cast: false });
-    for (let q = -d / 2 + 1.5; q < d / 2; q += 2.6) b.box(m.solid, x, y, z + q, w - 2, 0.22, 0.8, { color: 0x7c9a45, cast: false });
+    // 田んぼ：あぜに囲まれた一段低い面に、稲の列を並べる
+    const tint = ([[0.95, 1.25, 0.6], [1.75, 1.45, 0.6], [0.8, 1.1, 0.6], [1.5, 1.35, 0.55]] as P3[])[(r() * 4) | 0];
+    const [hw2, hd2] = [w / 2, d / 2];
+    const soil = [0x6b6a3f, 0x8d7c48, 0x5d6638, 0x857646][(tint[0] * 3) & 3];
+    const ring = (o: number, up: number): P3[] => [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([e, f]) => [x + e * (hw2 + o), y + up, z + f * (hd2 + o)]);
+    const [inner, lip, foot] = [ring(-0.7, 0), ring(-0.1, 0.26), ring(2.2, -1.5)];
+    b.poly(m.concrete, inner, { color: soil, normal: [0, 1, 0] });
+    const g: P3 = [0.74, 0.76, 0.56];
+    for (let e = 0; e < 4; e++) for (const [A, B2] of [[inner, lip], [lip, foot]]) {
+      const n: P3 = A === inner ? [0, 1, 0] : [[0, 0.8, 0.6], [0.6, 0.8, 0], [0, 0.8, -0.6], [-0.6, 0.8, 0]][e] as P3;
+      const f2 = (e + 1) % 4;
+      const pts = [B2[e], B2[f2], A[f2], A[e]];
+      b.mesh(m.terrain, A === inner ? [A[e], A[f2], B2[f2], B2[e]].reverse() : pts, [n, n, n, n], [g, g, g, g]);
+    }
+    const step = getQuality() === 'low' ? 2.4 : 1.05;
+    for (let q = -hd2 + 1.3; q < hd2 - 1; q += step) k.cropRow([x - hw2 + 1, y, z + q], [x + hw2 - 1, y, z + q], 0.62, tint);
+    if (step < 2) for (let q = -hw2 + 2; q < hw2 - 1; q += 4) k.cropRow([x + q, y, z - hd2 + 1.2], [x + q, y, z + hd2 - 1.2], 0.6, tint);
   }
   const posts: Pt[] = [];
   for (let s = 0; s < local.len; s += 38) {
@@ -594,10 +636,10 @@ export function buildSuburb(m: Materials): World {
     const p = beside(hwy, s, -0.9);
     const y = height(p.x, p.z);
     if (s % 180 === 0) {
-      b.pole(m.solid, p.x, y, p.z, 0.1, 9.5, 0xa7adae, 0.07);
+      b.pole(m.metal, p.x, y, p.z, 0.1, 9.5, 0xa7adae, 0.07);
       const c = Math.cos(p.yaw);
       const n = Math.sin(p.yaw);
-      b.beam(m.solid, [p.x - 2.6 * c, y + 9.6, p.z + 2.6 * n], [p.x + 2.6 * c, y + 9.6, p.z - 2.6 * n], 0.1, 0xa7adae);
+      b.beam(m.metal, [p.x - 2.6 * c, y + 9.6, p.z + 2.6 * n], [p.x + 2.6 * c, y + 9.6, p.z - 2.6 * n], 0.1, 0xa7adae);
       lamps.push([p.x - 3.6 * c, y + 9.4, p.z + 3.6 * n]);
     }
   }
@@ -612,7 +654,8 @@ export function buildSuburb(m: Materials): World {
     if (flatZone && r() < 0.88) continue;
     const s = 1.2 + r() * 1.1;
     const cedar = r() < 0.55;
-    k.tree(x, z, s, r, cedar ? 'cedar' : 'round');
+    if (wood(x, z) > 0.75) { if (cedar) r(); continue; }
+    k.tree(x, z, s * 1.25, r, cedar ? 'cedar' : 'round', map.edge(x, z) > 24);
     if (map.edge(x, z) < 26) post(x, z, 0.2 * s, '木');
   }
   for (const s of [-1, 1]) {

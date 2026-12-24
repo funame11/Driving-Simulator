@@ -68,4 +68,13 @@ npm test         # 車の動き・道路・他の車・操作のテスト
 - `src/input` `src/ui` 操作と画面表示
 - `src/session.ts` `src/main.ts` 全体のまとめ役
 
-画像や音声の素材は使わず、すべてプログラムで作っています。3D表示には [three.js](https://threejs.org/) を使っています。
+形と音声は、すべてプログラムで作っています。3D表示には [three.js](https://threejs.org/) を使っています。
+
+## 写真素材
+
+空・路面・壁・葉などの表面には、次の CC0（著作権を放棄した素材）を加工して使っています（`src/assets`）。
+
+- [Poly Haven](https://polyhaven.com/)：kloofendal_48d_partly_cloudy_puresky、wasteland_clouds_puresky、overcast_soil_puresky、concrete_pavers_02、japanese_zelkova_bark
+- [ambientCG](https://ambientcg.com/)：Asphalt025C、Grass004、Concrete034、Concrete042A、RoofingTiles013A、LeafSet024、Foliage001、Facade001、Facade006、Facade018A/B、Facade020A/B、Fabric030
+
+車や街並みの写真は、形や色の参考にしただけで、中には入れていません。

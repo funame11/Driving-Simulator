@@ -1,458 +1,718 @@
-import { BufferGeometry, CylinderGeometry, ExtrudeGeometry, Float32BufferAttribute, Matrix4, MeshBasicMaterial, Shape, TorusGeometry, Vector2, Vector3 } from 'three';
-import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  BufferGeometry, CircleGeometry, ClampToEdgeWrapping, CylinderGeometry, DoubleSide, Float32BufferAttribute, LatheGeometry, Matrix4, TorusGeometry, Vector2, Vector3,
+  type MeshLambertMaterial, type MeshStandardMaterial,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { CarSpec } from '../physics/specs';
-import { Builder, type P3 } from '../world/builder';
+import { canvasTexture, getQuality, mat } from '../world/materials';
+import { ATLAS, paintSkin, SWATCH, type Swatch } from './skin';
 
-// 形を作るときだけ使う目印の材質
-const PAINT = new MeshBasicMaterial();
-const GLASS = new MeshBasicMaterial();
-const TRIM = new MeshBasicMaterial();
-const HEAD = new MeshBasicMaterial();
-const TAIL = new MeshBasicMaterial();
-const LEFT = new MeshBasicMaterial();
-const RIGHT = new MeshBasicMaterial();
-const BACK = new MeshBasicMaterial();
+type Lit = MeshStandardMaterial | MeshLambertMaterial;
 
-export interface CarShape {
-  paint: BufferGeometry;
-  glass: BufferGeometry;
-  trim: BufferGeometry;
-  head: BufferGeometry;
-  tail: BufferGeometry;
-  blinkL: BufferGeometry;
-  blinkR: BufferGeometry;
-  reverse: BufferGeometry;
-  wheel: BufferGeometry;
+/** なめらかな最大・最小。k は角の丸みの大きさ */
+const smax = (a: number, b: number, k: number) => {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(a, b) + h * h * k * 0.25;
+};
+const smin = (a: number, b: number, k: number) => -smax(-a, -b, k);
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+/** 点を通る、波打たない曲線 */
+function curve(pts: [number, number][]) {
+  const n = pts.length;
+  const d = pts.slice(1).map((p, i) => (p[1] - pts[i][1]) / (p[0] - pts[i][0]));
+  const m = pts.map((_, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i])));
+  return (x: number) => {
+    if (x <= pts[0][0]) return pts[0][1] + m[0] * (x - pts[0][0]);
+    if (x >= pts[n - 1][0]) return pts[n - 1][1] + m[n - 1] * (x - pts[n - 1][0]);
+    let i = 0;
+    while (x > pts[i + 1][0]) i++;
+    const h = pts[i + 1][0] - pts[i][0];
+    const t = (x - pts[i][0]) / h;
+    const u = 1 - t;
+    return u * u * (1 + 2 * t) * pts[i][1] + t * u * u * h * m[i] + t * t * (3 - 2 * t) * pts[i + 1][1] - t * t * u * h * m[i + 1];
+  };
 }
 
-/** 車体の寸法を、車の座標系（前が -z）で扱うための道具 */
+/** 車体の寸法を、車の座標系（前が -z）で扱うための道具。s は前端からの距離 */
 export class BodyFrame {
   readonly z0: number;
   readonly hw: number;
   readonly L: number;
+  readonly truck: boolean;
+  /** 車体（トラックは運転台）の後端 */
+  readonly end: number;
+  readonly arch: number;
+  private top: (s: number) => number;
+  private nose: (y: number) => number;
+  private tail: (y: number) => number;
+  private section: (y: number) => number;
+
   constructor(readonly spec: CarSpec) {
+    const b = spec.body;
     this.z0 = -spec.frontOverhang - spec.wheelbase / 2;
     this.hw = spec.width / 2;
     this.L = spec.length;
+    this.truck = b.style === 'truck';
+    this.end = this.truck ? b.rearBaseS + 0.04 : this.L;
+    this.arch = spec.tireRadius + (b.style === 'suv' ? 0.06 : 0.045);
+    const c = spec.clearance;
+    const n = b.noseH;
+    const belt = (b.cowlH + b.rearBaseH) / 2;
+    this.top = this.truck
+      ? curve([[0, b.cowlH - 0.02], [1, b.cowlH], [2, b.cowlH]])
+      : curve([
+          [0, n - 0.1], [0.22, n + 0.005], [b.cowlS * 0.55, n + (b.cowlH - n) * 0.68], [b.cowlS, b.cowlH],
+          [(b.cowlS + b.rearBaseS) / 2, belt], [b.rearBaseS, b.rearBaseH],
+          ...(this.L - b.rearBaseS > 0.3 ? [[this.L - 0.12, b.tailH + 0.012], [this.L, b.tailH - 0.02]] : [[this.L + 0.05, b.tailH]]) as [number, number][],
+        ]);
+    this.nose = this.truck
+      ? curve([[c, 0.06], [0.4, 0], [0.8, 0.01], [b.cowlH, 0.05]])
+      : curve([[c, 0.13], [c + 0.1, 0.035], [b.style === 'coupe' ? 0.36 : 0.46, 0], [n - (b.style === 'coupe' ? 0.12 : 0.18), b.style === 'coupe' ? 0.045 : 0.022], [n, b.style === 'box' || b.style === 'van' ? 0.07 : 0.13], [n + 0.1, 0.2]]);
+    this.tail = this.truck ? () => 0 : curve([[c, 0.16], [c + 0.14, 0.03], [0.5, 0], [0.66, 0.012], [b.tailH - 0.12, 0.05], [b.tailH, 0.035], [b.tailH + 0.1, 0.07]]);
+    this.section = curve([[c, 0.055], [c + 0.12, 0.022], [0.5, 0.002], [belt - 0.27, 0.012], [belt - 0.17, 0.004], [belt - 0.05, 0.03], [belt + 0.05, 0.055]]);
   }
-  /** 前端からの距離 → z */
   z(s: number) {
     return this.z0 + s;
   }
   /** 上から見た丸み（前後の端で細くなる） */
   plan(s: number) {
-    const cab = this.spec.body.style === 'truck';
-    const f = Math.max(0, (0.6 - s) / 0.6);
-    const r = Math.max(0, (s - this.L + 0.5) / 0.5);
-    return 1 - (cab ? 0.05 : 0.13) * f * f - (cab ? 0 : 0.08) * r * r;
+    const f = Math.max(0, (0.75 - s) / 0.75);
+    const r = Math.max(0, (s - this.L + 0.7) / 0.7);
+    return this.truck ? 1 - 0.035 * f * f : 1 - 0.105 * f ** 2.2 - 0.07 * r ** 2.2;
   }
-  /** 前後の面を上から見た丸み。端ほど内側へ引っ込む量 [m]。x は絞る前の左右位置 */
+  /** 前後の面を上から見た丸み。端ほど内側へ引っ込む量 [m] */
   bow(s: number, x: number) {
     const st = this.spec.body.style;
     const e = (x / this.hw) ** 2;
     const f = Math.max(0, 1 - s / 0.9);
     const r = Math.max(0, 1 - (this.L - s) / 0.6);
-    const kf = st === 'truck' ? 0.05 : st === 'box' ? 0.12 : st === 'van' ? 0.16 : 0.21;
-    return e * (kf * f ** 1.3 - (st === 'truck' ? 0 : st === 'box' || st === 'van' ? 0.06 : 0.12) * r);
+    const kf = st === 'truck' ? 0.05 : st === 'box' ? 0.1 : st === 'van' ? 0.15 : 0.2;
+    return e * (kf * f ** 1.3 - (st === 'truck' ? 0 : st === 'box' || st === 'van' ? 0.05 : 0.11) * r);
   }
   /** 窓より上の半幅。高さ y での値 */
   cabinHalf(y: number) {
     const b = this.spec.body;
-    const t = (y - Math.min(b.cowlH, b.rearBaseH)) / (this.spec.height - Math.min(b.cowlH, b.rearBaseH));
-    return this.hw - 0.045 - b.tumble * Math.max(0, Math.min(1, t)) ** 1.25;
+    const base = Math.min(b.cowlH, b.rearBaseH);
+    const t = (y - base) / (this.spec.height - base);
+    return this.hw - 0.045 - b.tumble * clamp(t, 0, 1) ** 1.25;
   }
   /** 屋根の高さ（中央が少し高い） */
   get roof() {
     return this.spec.height - 0.015;
   }
-}
-
-/** 横から見た車体下半分の輪郭。to を渡すと、前端からその位置までで切る */
-function lowerProfile(f: BodyFrame, to?: number): Shape {
-  const { spec, L } = f;
-  const b = spec.body;
-  const c = spec.clearance + 0.03;
-  const R = spec.tireRadius;
-  const arch = R + 0.065;
-  const s = new Shape();
-  const fa = spec.frontOverhang;
-  const ra = fa + spec.wheelbase;
-  const end = to ?? (b.style === 'truck' ? b.rearBaseS + 0.04 : L);
-  s.moveTo(0.1, c + 0.02);
-  s.quadraticCurveTo(0.0, c + 0.05, 0.0, 0.42);
-  s.lineTo(0.03, b.noseH - 0.16);
-  s.quadraticCurveTo(0.06, b.noseH - 0.02, 0.24, b.noseH + 0.01);
-  if (b.style === 'truck') s.lineTo(Math.min(b.cowlS, 0.1), b.cowlH);
-  else s.quadraticCurveTo(b.cowlS * 0.62, b.noseH + (b.cowlH - b.noseH) * 0.85, b.cowlS, b.cowlH);
-  if (to === undefined || to > b.cowlS + 0.01) {
-    s.lineTo(Math.min(end, b.rearBaseS), b.rearBaseH);
-    if (b.style === 'truck') s.lineTo(end, b.rearBaseH);
-    else {
-      s.quadraticCurveTo((b.rearBaseS + L) / 2 + 0.05, b.rearBaseH - 0.005, L - 0.06, b.tailH - 0.02);
-      s.quadraticCurveTo(L - 0.01, b.tailH - 0.1, L - 0.03, 0.62);
-      s.lineTo(L, 0.5);
-      s.quadraticCurveTo(L, c + 0.08, L - 0.12, c + 0.06);
-    }
+  /** フロントガラスと後ろの窓の、側面から見た位置 */
+  screenF(y: number) {
+    const b = this.spec.body;
+    return b.cowlS + ((b.roofFrontS - b.cowlS) * (y - b.cowlH)) / (this.roof - b.cowlH);
   }
-  s.lineTo(end - (to === undefined && b.style !== 'truck' ? 0.12 : 0), c);
-  const cut = (axle: number) => {
-    const dx = Math.sqrt(Math.max(0, arch * arch - (R - c) ** 2));
-    if (axle + dx > end) return;
-    s.lineTo(axle + dx, c);
-    const a0 = Math.atan2(c - R, dx);
-    s.absarc(axle, R, arch, a0, Math.PI - a0, false);
-    s.lineTo(axle - dx, c);
-  };
-  if (b.style !== 'truck') cut(ra);
-  cut(fa);
-  s.closePath();
-  return s;
+  screenR(y: number) {
+    const b = this.spec.body;
+    return b.rearBaseS + ((b.roofRearS - b.rearBaseS) * (y - b.rearBaseH)) / (this.roof - b.rearBaseH);
+  }
+  belt(s: number) {
+    const b = this.spec.body;
+    return b.cowlH + ((b.rearBaseH - b.cowlH) * (s - b.cowlS)) / (b.rearBaseS - b.cowlS);
+  }
+  roofAt(s: number) {
+    const b = this.spec.body;
+    const m = b.roofFrontS + (b.roofRearS - b.roofFrontS) * 0.42;
+    const half = s < m ? m - b.roofFrontS : b.roofRearS - m;
+    return this.spec.height - 0.05 * ((s - m) / half) ** 2 * (b.style === 'box' || b.style === 'van' || this.truck ? 0.5 : 1);
+  }
+
+  /** 車体下半分の表面までの距離（内側が負） */
+  lower(x: number, y: number, s: number) {
+    const b = this.spec.body;
+    const X = Math.abs(x);
+    const e = (X / this.hw) ** 2;
+    // タイヤのまわりのふくらみ
+    let flare = 0;
+    if (!this.truck) for (const a of [this.spec.frontOverhang, this.spec.frontOverhang + this.spec.wheelbase]) {
+      const r = Math.hypot(s - a, y - this.spec.tireRadius) - this.arch;
+      if (r < 0.16) flare = Math.max(flare, 1 - clamp(r / 0.16, 0, 1) ** 2 * (3 - 2 * clamp(r / 0.16, 0, 1)));
+    }
+    const side = X - (this.hw * this.plan(s) - this.section(y) * (1 - flare * 0.8) - 0.006 + flare * 0.004);
+    const crown = b.style === 'coupe' ? 0.03 : 0.05;
+    const over = y - (this.top(s) - crown * e + (s < b.cowlS ? 0.022 * Math.exp(-(((X / this.hw - 0.62) / 0.16) ** 2)) * clamp(s / 0.5, 0, 1) : 0));
+    const kf = this.truck ? 0.05 : b.style === 'box' ? 0.09 : b.style === 'van' ? 0.13 : 0.17;
+    const front = this.nose(y) + kf * e - s;
+    const rear = s - (this.end - this.tail(y) - (this.truck ? 0 : 0.08 * e));
+    let d = smax(side, over, this.truck ? 0.05 : 0.11);
+    d = smax(d, front, this.truck ? 0.13 : 0.2);
+    d = smax(d, rear, this.truck ? 0.04 : 0.17);
+    return smax(d, this.spec.clearance - y, 0.05);
+  }
+  /** 窓まわりと屋根 */
+  cabin(x: number, y: number, s: number) {
+    const b = this.spec.body;
+    const X = Math.abs(x);
+    const e = (X / this.hw) ** 2;
+    const cf = (this.roof - b.cowlH) / Math.hypot(this.roof - b.cowlH, b.roofFrontS - b.cowlS);
+    const cr = (this.roof - b.rearBaseH) / Math.hypot(this.roof - b.rearBaseH, b.roofRearS - b.rearBaseS);
+    const side = (X - this.cabinHalf(y) + 0.02 * clamp(1 - (s - b.cowlS) / 0.8, 0, 1)) * 0.98;
+    const roof = y - (this.roofAt(s) - 0.045 * e);
+    const front = (this.screenF(y) + (this.truck ? 0.04 : 0.09) * e - s) * cf;
+    const rear = (s - this.screenR(y) + (this.truck ? 0 : 0.05) * e) * cr;
+    let d = smax(side, roof, 0.13);
+    d = smax(d, front, 0.11);
+    d = smax(d, rear, 0.13);
+    return smax(d, Math.min(b.cowlH, b.rearBaseH) - 0.22 - y, 0.05);
+  }
+  field = (x: number, y: number, s: number) => smin(this.lower(x, y, s), this.cabin(x, y, s), 0.045);
 }
 
-const toCar = new Matrix4();
-/** 輪郭（s, 高さ）を車幅方向に押し出し、車の座標へ移す */
-function extrude(shape: Shape, f: BodyFrame, width: number, bevel: number, seg = 3, steps = 1): BufferGeometry {
-  const g = new ExtrudeGeometry(shape, { steps, depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelOffset: -bevel * 0.8, bevelSegments: seg, curveSegments: 9 });
-  g.translate(0, 0, -(width - bevel * 2) / 2);
-  // (X, Y, Z) → (-Z, Y, X)
-  toCar.set(0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, f.z0, 0, 0, 0, 1);
-  g.applyMatrix4(toCar);
-  g.deleteAttribute('uv');
+type Field = (x: number, y: number, s: number) => number;
+const grad = (f: Field, x: number, y: number, s: number, h = 0.006): [number, number, number] => {
+  const a = f(x + h, y, s) - f(x - h, y, s);
+  const b = f(x, y + h, s) - f(x, y - h, s);
+  const c = f(x, y, s + h) - f(x, y, s - h);
+  const l = Math.hypot(a, b, c) || 1;
+  return [a / l, b / l, c / l];
+};
+
+interface Net { pos: number[]; nor: number[]; quads: [number, number, number, number][] }
+
+/** 距離の式から、表面の網を作る */
+function net(f: Field, lo: [number, number, number], hi: [number, number, number], cell: [number, number, number]): Net {
+  const n = [0, 1, 2].map((i) => Math.max(2, Math.round((hi[i] - lo[i]) / cell[i])));
+  if (n[0] % 2) n[0]++;
+  const at = (i: number, k: number) => lo[k] + ((hi[k] - lo[k]) * i) / n[k];
+  const [nx, ny, ns] = n;
+  const id = (i: number, j: number, k: number) => (k * (ny + 1) + j) * (nx + 1) + i;
+  const v = new Float32Array((nx + 1) * (ny + 1) * (ns + 1));
+  for (let k = 0; k <= ns; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx / 2; i++) {
+    // 左右対称
+    const d = f(at(i, 0), at(j, 1), at(k, 2));
+    v[id(i, j, k)] = v[id(nx - i, j, k)] = d;
+  }
+  const cellId = new Int32Array(v.length).fill(-1);
+  const out: Net = { pos: [], nor: [], quads: [] };
+  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const h = cell.reduce((a, c) => Math.max(a, c), 0);
+  for (let k = 0; k < ns; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    let mask = 0;
+    const c: number[] = [];
+    for (let q = 0; q < 8; q++) {
+      const d = v[id(i + (q & 1), j + ((q >> 1) & 1), k + (q >> 2))];
+      c.push(d);
+      if (d < 0) mask |= 1 << q;
+    }
+    if (mask === 0 || mask === 255) continue;
+    const p = [0, 0, 0];
+    let m = 0;
+    for (const [a, b] of E) {
+      if ((c[a] < 0) === (c[b] < 0)) continue;
+      const t = c[a] / (c[a] - c[b]);
+      p[0] += (a & 1) + ((b & 1) - (a & 1)) * t;
+      p[1] += ((a >> 1) & 1) + (((b >> 1) & 1) - ((a >> 1) & 1)) * t;
+      p[2] += (a >> 2) + ((b >> 2) - (a >> 2)) * t;
+      m++;
+    }
+    let [x, y, s] = [at(i + p[0] / m, 0), at(j + p[1] / m, 1), at(k + p[2] / m, 2)];
+    let g = grad(f, x, y, s);
+    for (let q = 0; q < 4; q++) {
+      const d = clamp(f(x, y, s), -h * 0.4, h * 0.4) * 0.9;
+      x -= g[0] * d;
+      y -= g[1] * d;
+      s -= g[2] * d;
+      g = grad(f, x, y, s);
+    }
+    cellId[id(i, j, k)] = out.pos.length / 3;
+    out.pos.push(x, y, s);
+    out.nor.push(...g);
+  }
+  const face = (a: number, b: number, c: number, d: number, flip: boolean) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    out.quads.push(flip ? [a, d, c, b] : [a, b, c, d]);
+  };
+  for (let k = 1; k < ns; k++) for (let j = 1; j < ny; j++) for (let i = 1; i < nx; i++) {
+    const d0 = v[id(i, j, k)] < 0;
+    if (d0 !== v[id(i + 1, j, k)] < 0) face(cellId[id(i, j - 1, k - 1)], cellId[id(i, j, k - 1)], cellId[id(i, j, k)], cellId[id(i, j - 1, k)], !d0);
+    if (d0 !== v[id(i, j + 1, k)] < 0) face(cellId[id(i - 1, j, k - 1)], cellId[id(i - 1, j, k)], cellId[id(i, j, k)], cellId[id(i, j, k - 1)], !d0);
+    if (d0 !== v[id(i, j, k + 1)] < 0) face(cellId[id(i - 1, j - 1, k)], cellId[id(i, j - 1, k)], cellId[id(i, j, k)], cellId[id(i - 1, j, k)], !d0);
+  }
+  return out;
+}
+
+/** 網を、絵の座標（側面・上・前・後ろの4枚）を持つ形にする */
+function toGeometry(f: BodyFrame, n: Net, keep?: (x: number, y: number, s: number) => boolean) {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const made = new Map<number, number>();
+  const N = n.pos.length / 3;
+  for (const q of n.quads) {
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    let sm = 0;
+    let ym = 0;
+    for (const i of q) {
+      a += Math.abs(n.nor[i * 3]);
+      b += n.nor[i * 3 + 1];
+      c += n.nor[i * 3 + 2];
+      ym += n.pos[i * 3 + 1] / 4;
+      sm += n.pos[i * 3 + 2] / 4;
+    }
+    if (keep && !q.every((i) => keep(n.pos[i * 3], n.pos[i * 3 + 1], n.pos[i * 3 + 2]))) continue;
+    // 前後の端では、ランプがきれいに入るように前後の絵を優先する
+    const end = sm < 0.45 || sm > f.end - 0.3 ? 1.35 : 1;
+    // ランプのある高さでは、上からの絵を使わない
+    const face = (sm < 0.34 && ym < f.spec.body.noseH - 0.01) || (sm > f.end - 0.22 && ym < f.spec.body.tailH - 0.01);
+    const chart = !face && b > Math.max(a, Math.abs(c) * end) ? 1 : a > Math.abs(c) * end || b < -2.6 ? 0 : c < 0 ? 2 : 3;
+    const ids = q.map((i) => {
+      const key = i + chart * N;
+      let o = made.get(key);
+      if (o === undefined) {
+        o = pos.length / 3;
+        made.set(key, o);
+        const [x, y, s] = [n.pos[i * 3], n.pos[i * 3 + 1], n.pos[i * 3 + 2]];
+        pos.push(x, y, f.z(s));
+        nor.push(n.nor[i * 3], n.nor[i * 3 + 1], n.nor[i * 3 + 2]);
+        uv.push(...ATLAS.uv(chart, x, y, s));
+      }
+      return o;
+    });
+    // 短いほうの対角線で分けると、しわになりにくい
+    const dist = (u: number, w: number) => Math.hypot(pos[ids[u] * 3] - pos[ids[w] * 3], pos[ids[u] * 3 + 1] - pos[ids[w] * 3 + 1], pos[ids[u] * 3 + 2] - pos[ids[w] * 3 + 2]);
+    if (dist(0, 2) <= dist(1, 3)) idx.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
+    else idx.push(ids[0], ids[1], ids[3], ids[1], ids[2], ids[3]);
+  }
+  return geometry(pos, nor, uv, idx);
+}
+
+function geometry(pos: number[], nor: number[], uv: number[], idx: number[]) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
   return g;
 }
 
-function warp(g: BufferGeometry, fn: (p: Vector3) => void, crease = 0.6) {
-  const a = g.getAttribute('position');
-  const p = new Vector3();
-  for (let i = 0; i < a.count; i++) {
-    p.fromBufferAttribute(a, i);
-    fn(p);
-    a.setXYZ(i, p.x, p.y, p.z);
+/** 部品を集める。色は、絵の中の色見本で指定する */
+class Parts {
+  list: BufferGeometry[] = [];
+  constructor(readonly f: BodyFrame) {}
+  add(g: BufferGeometry, sw: Swatch | null, m?: Matrix4) {
+    if (m) g.applyMatrix4(m);
+    if (sw) {
+      const [u, v] = ATLAS.swatch(SWATCH[sw]);
+      const a = g.getAttribute('uv');
+      for (let i = 0; i < a.count; i++) a.setXY(i, u, v);
+    }
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.index) g.setIndex([...Array(g.getAttribute('position').count).keys()]);
+    g.clearGroups();
+    this.list.push(g);
   }
-  return toCreasedNormals(g, crease);
+  /** (x, 下端 y, s) を中心に置く箱。r は角の丸み */
+  box(sw: Swatch, x: number, y: number, s: number, w: number, h: number, d: number, r = 0.01, turn = 0) {
+    const g = new RoundedBoxGeometry(w, h, d, r > 0.012 ? 2 : 1, Math.min(r, w * 0.45, h * 0.45, d * 0.45));
+    this.add(g, sw, new Matrix4().makeRotationY(turn).setPosition(x, y + h / 2, this.f.z(s)));
+  }
+  merge() {
+    return mergeGeometries(this.list)!;
+  }
 }
 
-const tuckAt = (y: number) => (y < 0.4 ? 1 - (0.4 - y) * 0.12 : 1);
+/** 表面のうち、前または後ろから見た範囲を切り出した薄い板（光るところ） */
+function patch(f: BodyFrame, rear: boolean, xs: [number, number], ys: [number, number], shape?: (tx: number) => [number, number]) {
+  const nx = 7;
+  const ny = 3;
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) {
+    const x = xs[0] + ((xs[1] - xs[0]) * i) / nx;
+    const [a, b] = shape ? shape(i / nx) : [0, 0];
+    const y = ys[0] + a + ((ys[1] + b - ys[0] - a) * j) / ny;
+    let s = rear ? f.end + 0.1 : -0.1;
+    const step = rear ? -1 : 1;
+    for (let q = 0; q < 40; q++) {
+      const d = f.field(x, y, s);
+      if (d < 0.0005) break;
+      s += step * Math.min(0.12, d * 0.8 + 0.0005);
+      if (Math.abs(s - (rear ? f.end : 0)) > 0.75) break;
+    }
+    const g = grad(f.field, x, y, s);
+    pos.push(x + g[0] * 0.005, y + g[1] * 0.005, f.z(s + g[2] * 0.005));
+    nor.push(...g);
+    uv.push(i / nx, j / ny);
+    if (i && j) {
+      const k = i * (ny + 1) + j;
+      const t = [k, k - 1, k - ny - 2, k, k - ny - 2, k - ny - 1];
+      idx.push(...((xs[1] > xs[0]) === rear ? [t[0], t[2], t[1], t[3], t[5], t[4]] : t));
+    }
+  }
+  return geometry(pos, nor, uv, idx);
+}
 
-/** ボンネットやフェンダーなど、車体下半分 */
-export function lowerBody(f: BodyFrame, to?: number) {
+/** 灯火の位置。絵（skin.ts）と、光る板（ここ）の両方で使う */
+export interface LampPlan {
+  /** 前照灯の外形 [|x|, y] を外回りに */
+  head: [number, number][];
+  beam: { x: number; y: number; r: number }[];
+  drl: [number, number][];
+  blinkF: [number, number, number, number];
+  tail: [number, number, number, number];
+  blinkR: [number, number, number, number];
+  back: [number, number, number, number];
+}
+export function lampPlan(f: BodyFrame): LampPlan {
+  const { spec, hw } = f;
+  const b = spec.body;
+  const n = b.noseH;
+  const W = hw * 0.985;
+  switch (b.style) {
+    case 'truck':
+      return { head: [[0.5, 0.62], [W, 0.62], [W, 0.82], [0.5, 0.8]], beam: [{ x: 0.6, y: 0.715, r: 0.062 }], drl: [[0.52, 0.64], [0.7, 0.64]], blinkF: [0.7, 0.645, 0.8, 0.79], tail: [0.55, 0.5, 0.72, 0.6], blinkR: [0.73, 0.5, 0.82, 0.6], back: [0.44, 0.5, 0.53, 0.6] };
+    case 'box':
+      return { head: [[hw - 0.33, n - 0.25], [W, n - 0.24], [W, n - 0.04], [hw - 0.31, n - 0.06]], beam: [{ x: hw - 0.225, y: n - 0.145, r: 0.05 }], drl: [[hw - 0.315, n - 0.225], [hw - 0.05, n - 0.22], [hw - 0.04, n - 0.07]], blinkF: [hw - 0.15, n - 0.2, hw - 0.055, n - 0.09], tail: [hw - 0.2, b.tailH - 0.3, hw - 0.04, b.tailH - 0.06], blinkR: [hw - 0.2, b.tailH - 0.39, hw - 0.04, b.tailH - 0.31], back: [hw - 0.2, b.tailH - 0.47, hw - 0.04, b.tailH - 0.4] };
+    case 'van':
+      return { head: [[hw - 0.42, n - 0.22], [W, n - 0.17], [W, n - 0.03], [hw - 0.4, n - 0.11]], beam: [{ x: hw - 0.31, y: n - 0.155, r: 0.036 }, { x: hw - 0.2, y: n - 0.137, r: 0.036 }], drl: [[hw - 0.41, n - 0.205], [hw - 0.03, n - 0.16]], blinkF: [hw - 0.4, n - 0.127, hw - 0.1, n - 0.1], tail: [hw - 0.17, b.tailH - 0.34, hw - 0.03, b.tailH + 0.02], blinkR: [hw - 0.17, b.tailH - 0.42, hw - 0.03, b.tailH - 0.35], back: [hw - 0.17, b.tailH - 0.49, hw - 0.03, b.tailH - 0.43] };
+    case 'suv':
+      return { head: [[hw - 0.45, n - 0.19], [W, n - 0.2], [W, n - 0.05], [hw - 0.43, n - 0.09]], beam: [{ x: hw - 0.33, y: n - 0.14, r: 0.034 }, { x: hw - 0.22, y: n - 0.135, r: 0.034 }], drl: [[hw - 0.435, n - 0.175], [hw - 0.12, n - 0.185], [hw - 0.1, n - 0.075]], blinkF: [hw - 0.42, n - 0.1, hw - 0.13, n - 0.082], tail: [hw - 0.4, b.tailH - 0.17, hw - 0.04, b.tailH - 0.09], blinkR: [hw - 0.23, b.tailH - 0.235, hw - 0.04, b.tailH - 0.18], back: [hw - 0.4, b.tailH - 0.235, hw - 0.25, b.tailH - 0.18] };
+    case 'coupe':
+      return { head: [[hw - 0.44, n - 0.19], [W, n - 0.13], [W, n + 0.005], [hw - 0.42, n - 0.1]], beam: [{ x: hw - 0.3, y: n - 0.115, r: 0.037 }], drl: [[hw - 0.42, n - 0.175], [hw - 0.18, n - 0.15], [hw - 0.06, n - 0.03]], blinkF: [hw - 0.2, n - 0.125, hw - 0.09, n - 0.075], tail: [hw - 0.42, b.tailH - 0.2, hw - 0.05, b.tailH - 0.1], blinkR: [hw - 0.4, b.tailH - 0.245, hw - 0.18, b.tailH - 0.21], back: [hw - 0.16, b.tailH - 0.245, hw - 0.06, b.tailH - 0.21] };
+    case 'sedan':
+      return { head: [[hw - 0.45, n - 0.2], [W, n - 0.15], [W, n - 0.01], [hw - 0.42, n - 0.09]], beam: [{ x: hw - 0.33, y: n - 0.14, r: 0.036 }, { x: hw - 0.21, y: n - 0.12, r: 0.034 }], drl: [[hw - 0.43, n - 0.185], [hw - 0.1, n - 0.155], [hw - 0.05, n - 0.05]], blinkF: [hw - 0.4, n - 0.098, hw - 0.14, n - 0.07], tail: [hw - 0.38, b.tailH - 0.19, hw - 0.04, b.tailH - 0.09], blinkR: [hw - 0.24, b.tailH - 0.25, hw - 0.04, b.tailH - 0.2], back: [hw - 0.38, b.tailH - 0.25, hw - 0.26, b.tailH - 0.2] };
+    default: {
+      const ev = spec.id === 'ev';
+      const o = ev ? 0.04 : 0;
+      return { head: [[hw - 0.4, n - 0.21 + o], [W, n - 0.16 + o], [W, n + 0.0], [hw - 0.36, n - 0.09]], beam: [{ x: hw - 0.26, y: n - 0.125 + o * 0.4, r: ev ? 0.03 : 0.045 }], drl: [[hw - 0.38, n - 0.195 + o], [hw - 0.12, n - 0.165 + o], [hw - 0.05, n - 0.04]], blinkF: [hw - 0.19, n - 0.13 + o * 0.5, hw - 0.09, n - 0.075], tail: [hw - 0.28, b.tailH - 0.16, hw - 0.04, b.tailH - 0.05], blinkR: [hw - 0.28, b.tailH - 0.22, hw - 0.04, b.tailH - 0.17], back: [hw - 0.28, b.tailH - 0.28, hw - 0.12, b.tailH - 0.23] };
+    }
+  }
+}
+
+export interface CarShape {
+  /** 車体と小物（車輪は含まない） */
+  body: BufferGeometry;
+  head: BufferGeometry;
+  tail: BufferGeometry;
+  blinkL: BufferGeometry;
+  blinkR: BufferGeometry;
+  reverse: BufferGeometry;
+}
+
+function buildBody(f: BodyFrame, level: 0 | 1 | 2) {
   const { spec } = f;
-  const b = spec.body;
-  return warp(extrude(lowerProfile(f, to), f, spec.width, 0.085, 3, 8), (p) => {
-    const s = p.z - f.z0;
-    const x = p.x;
-    const e = (x / f.hw) ** 2;
-    // ボンネットとトランクの上の面は、中央を少し高くする
-    if (b.style !== 'truck') {
-      if (s < b.cowlS + 0.02) p.y -= 0.05 * e * Math.max(0, Math.min(1, (p.y - b.noseH + 0.12) / 0.12));
-      else if (s > b.rearBaseS) p.y -= 0.03 * e * Math.max(0, Math.min(1, (p.y - b.tailH + 0.12) / 0.12));
-    }
-    p.z += f.bow(s, x);
-    p.x = x * f.plan(s) * tuckAt(p.y);
-  }, 0.75);
+  const c: [number, number, number] = ([[0.06, 0.05, 0.055], [0.13, 0.095, 0.125], [0.21, 0.17, 0.21]] as [number, number, number][])[level];
+  const n = net(f.field, [-f.hw - c[0] * 1.3, spec.clearance - c[1] * 1.3, -c[2] * 1.3], [f.hw + c[0] * 1.3, spec.height + c[1] * 1.4, f.end + c[2] * 1.3], c);
+  return toGeometry(f, n);
 }
 
-/** 車体の前後の面に沿って貼る、薄い部品（ランプ・グリル・継ぎ目など） */
-class Skin {
-  private pts;
-  constructor(private f: BodyFrame, private B: Builder) {
-    this.pts = lowerProfile(f).getPoints(16);
-  }
-  /** 高さ y での、前端または後端の位置 */
-  private hit(y: number, rear: boolean) {
-    let best = rear ? 0 : 9;
-    const p = this.pts;
-    for (let i = 0; i < p.length; i++) {
-      const a = p[i];
-      const c = p[(i + 1) % p.length];
-      if ((a.y - y) * (c.y - y) > 0 || a.y === c.y) continue;
-      const s = a.x + ((c.x - a.x) * (y - a.y)) / (c.y - a.y);
-      best = rear ? Math.max(best, s) : Math.min(best, s);
-    }
-    return best;
-  }
-  /** x0〜x1（車幅の半分に対する割合）、下端と上端は割合 0〜1 の関数でも指定できる */
-  add(m: MeshBasicMaterial, rear: boolean, x0: number, x1: number, lo: number | ((t: number) => number), hi: number | ((t: number) => number), out: number, color?: number) {
-    const { f } = this;
-    const nx = Math.max(2, Math.ceil(Math.abs(x1 - x0) * 7));
-    const ny = 3;
-    const pos: number[] = [];
-    const idx: number[] = [];
-    for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) {
-      const t = i / nx;
-      const l = typeof lo === 'number' ? lo : lo(t);
-      const h = typeof hi === 'number' ? hi : hi(t);
-      const y = l + ((h - l) * j) / ny;
-      const s = this.hit(y, rear);
-      const x = (x0 + (x1 - x0) * t) * f.hw;
-      pos.push(x * f.plan(s) * tuckAt(y), y + out * 0.4, f.z(s) + f.bow(s, x) + (rear ? out : -out));
-      if (i && j) {
-        const k = i * (ny + 1) + j;
-        const q = [k, k - 1, k - ny - 2, k, k - ny - 2, k - ny - 1];
-        idx.push(...((x1 > x0) === rear ? [q[0], q[2], q[1], q[3], q[5], q[4]] : q));
-      }
-    }
-    const g = new BufferGeometry();
-    g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    this.B.geo(m, g, I, color);
-  }
+/** 表面の位置 [x, z] を、横から探す */
+function sideX(f: BodyFrame, y: number, s: number) {
+  let x = f.hw + 0.1;
+  for (let i = 0; i < 24; i++) x -= f.field(x, y, s) * 0.9;
+  return x;
+}
+function endS(f: BodyFrame, x: number, y: number, rear: boolean) {
+  let s = rear ? f.end + 0.1 : -0.1;
+  for (let i = 0; i < 24; i++) s += f.field(x, y, s) * (rear ? -0.9 : 0.9);
+  return s;
 }
 
-const I = new Matrix4();
-
-export function buildCarShape(spec: CarSpec): CarShape {
-  const f = new BodyFrame(spec);
+function addParts(p: Parts, fine: boolean) {
+  const { f } = p;
+  const { spec, hw } = f;
   const b = spec.body;
-  const B = new Builder(1e6);
-  const { hw, L } = f;
-  const truck = b.style === 'truck';
-  const skin = new Skin(f, B);
-  B.geo(PAINT, lowerBody(f), I);
-
-  // ---- 窓まわり ----
-  const roofY = f.roof;
-  const cab = new Shape();
-  cab.moveTo(b.cowlS, b.cowlH - 0.05);
-  cab.lineTo(b.rearBaseS, b.rearBaseH - 0.05);
-  cab.lineTo(b.roofRearS, roofY - 0.05);
-  cab.lineTo(b.roofFrontS, roofY - 0.05);
-  const taper = (p: Vector3) => {
-    p.x *= f.cabinHalf(p.y) / f.hw;
-  };
-  B.geo(GLASS, warp(extrude(cab, f, spec.width, 0.05, 2), taper), I);
-  const top = new Shape();
-  const e = 0.09;
-  top.moveTo(b.roofFrontS - 0.05, roofY - 0.075);
-  top.lineTo(b.roofRearS + (truck ? 0.02 : 0.07), roofY - 0.075);
-  top.quadraticCurveTo(b.roofRearS, roofY - 0.012, b.roofRearS - e * 2.4, roofY);
-  top.quadraticCurveTo((b.roofFrontS + b.roofRearS) / 2, roofY + 0.03, b.roofFrontS + e * 2.4, roofY - 0.004);
-  top.quadraticCurveTo(b.roofFrontS, roofY - 0.02, b.roofFrontS - 0.05, roofY - 0.075);
-  B.geo(PAINT, warp(extrude(top, f, spec.width + 0.03, 0.05, 2), taper), I);
-
-  const side = (s: number, y: number, d: number, out = 0.008): P3 => [d * (f.cabinHalf(y) + out), y, f.z(s)];
-  const quad = (m: MeshBasicMaterial, d: number, p: [number, number][], color?: number, out?: number) => {
-    const v = p.map(([s, y]) => side(s, y, d, out));
-    B.poly(m, d > 0 ? v : v.reverse(), { color });
-  };
-  const beltAt = (s: number) => b.cowlH + ((b.rearBaseH - b.cowlH) * (s - b.cowlS)) / (b.rearBaseS - b.cowlS);
-  const slopeF = (y: number) => b.cowlS + ((b.roofFrontS - b.cowlS) * (y - b.cowlH)) / (roofY - b.cowlH);
-  const slopeR = (y: number) => b.rearBaseS + ((b.roofRearS - b.rearBaseS) * (y - b.rearBaseH)) / (roofY - b.rearBaseH);
-  const yT = roofY - 0.05;
-  const cabin = b.rearBaseS - b.cowlS;
-  const doors = b.style === 'coupe' || truck ? 1 : 2;
-  const pillarB = b.eyeS + (truck ? 0.45 : doors === 1 ? 0.42 : 0.2);
-  const pillarC = Math.min(b.rearBaseS - 0.4, pillarB + (b.style === 'van' || b.style === 'box' ? 1.05 : 0.85));
+  const truck = f.truck;
+  const seg = fine ? 26 : 12;
+  // タイヤの入るくぼみ
+  for (const a of truck ? [spec.frontOverhang] : [spec.frontOverhang, spec.frontOverhang + spec.wheelbase]) for (const d of [-1, 1]) {
+    const depth = 0.34;
+    const t0 = Math.asin((spec.clearance + 0.035 - spec.tireRadius) / (f.arch + 0.012));
+    const g = new CylinderGeometry(f.arch + 0.012, f.arch + 0.012, depth, seg, 1, true, t0, Math.PI - 2 * t0).rotateZ(Math.PI / 2);
+    const i = g.getIndex()!;
+    for (let t = 0; t < i.count; t += 3) {
+      const q = i.getX(t);
+      i.setX(t, i.getX(t + 1));
+      i.setX(t + 1, q);
+    }
+    const m = new Matrix4().makeTranslation(d * (hw - 0.02 - depth / 2), spec.tireRadius, f.z(a));
+    p.add(g, 'black', m);
+    p.add(new CircleGeometry(f.arch + 0.012, seg, t0, Math.PI - 2 * t0).rotateY((d * Math.PI) / 2), 'black', new Matrix4().makeTranslation(d * (hw - 0.02 - depth), spec.tireRadius, f.z(a)));
+  }
   for (const d of [-1, 1]) {
-    // A・B・C ピラー（s は後ろへ向かって増える）
-    const strip = (s0: number, s1: number, t0: number, t1: number) => quad(PAINT, d, [[s1, beltAt(s1) - 0.02], [s0, beltAt(s0) - 0.02], [t0, yT], [t1, yT]]);
-    strip(slopeF(b.cowlH) - 0.01, slopeF(b.cowlH) + 0.1, slopeF(yT) - 0.01, slopeF(yT) + 0.07);
-    const w = b.style === 'sedan' || b.style === 'coupe' ? 0.34 : 0.17;
-    if (!truck) strip(slopeR(b.rearBaseH) - w, slopeR(b.rearBaseH) + 0.01, slopeR(yT) - w * 0.7, slopeR(yT) + 0.01);
-    else strip(b.rearBaseS - 0.2, b.rearBaseS + 0.01, b.roofRearS - 0.18, b.roofRearS + 0.01);
-    // 窓枠
-    const dark = (s0: number, s1: number) => quad(TRIM, d, [[s1, beltAt(s1)], [s0, beltAt(s0)], [s0, yT], [s1, yT]], 0x17191b, 0.007);
-    if (doors === 2) {
-      dark(pillarB - 0.05, pillarB + 0.05);
-      if (cabin > 2.4) dark(pillarC - 0.04, pillarC + 0.04);
-    }
-    // 前後の窓の縁
-    const edge = (sl: (y: number) => number, y0: number, back: number) => {
-      const p = (y: number, inset: number): P3 => [d * (f.cabinHalf(y) - inset), y, f.z(sl(y)) + back];
-      const v = [p(y0, 0.07), p(y0, -0.012), p(yT, -0.012), p(yT, 0.06)];
-      B.poly(PAINT, (d > 0) === (back < 0) ? v.reverse() : v);
-    };
-    edge(slopeF, b.cowlH - 0.02, -0.012);
-    edge(slopeR, b.rearBaseH - 0.02, 0.012);
-
-    // ドアの合わせ目と取っ手
-    const x = d * (hw + 0.002);
-    const line = (s: number, y0: number, y1: number, w2 = 0.012) => {
-      const v: P3[] = [[x * f.plan(s), y0, f.z(s + w2)], [x * f.plan(s), y0, f.z(s)], [x * f.plan(s), y1, f.z(s)], [x * f.plan(s), y1, f.z(s + w2)]];
-      B.poly(TRIM, d > 0 ? v : v.reverse(), { color: 0x1b1d1f });
-    };
-    const sill = spec.clearance + 0.12;
-    const hinge = Math.max(b.cowlS + 0.12, spec.frontOverhang + spec.tireRadius + 0.13);
-    line(hinge, sill, b.cowlH - 0.05);
-    line(pillarB, sill, beltAt(pillarB) - 0.05);
-    if (doors === 2) line(Math.min(pillarC + 0.1, spec.frontOverhang + spec.wheelbase - spec.tireRadius + 0.05), 0.62, beltAt(pillarC) - 0.05);
-    for (const s of doors === 2 ? [pillarB - 0.24, pillarC - 0.12] : [pillarB - 0.24]) B.box(TRIM, x, beltAt(s) - 0.16, f.z(s), 0.025, 0.025, 0.16, { color: 0x3a3d40 });
-
     // ドアミラー
     const ms = truck ? 0.2 : b.cowlS + (b.style === 'box' || b.style === 'van' ? 0.26 : 0.42);
     const my = truck ? 1.38 : b.cowlH + 0.02;
     const mo = truck ? 0.2 : 0.11;
-    B.box(TRIM, d * (hw + mo * 0.4), my + 0.02, f.z(ms), mo, 0.03, 0.05, { color: 0x202326, bottom: true });
-    B.box(truck ? TRIM : PAINT, d * (hw + mo), my, f.z(ms), truck ? 0.17 : 0.2, truck ? 0.34 : 0.14, 0.09, { color: truck ? 0x202326 : undefined, bottom: true });
-
-    // ---- 灯火 ----
-    const blink = d < 0 ? LEFT : RIGHT;
-    const tall = b.style === 'box' || b.style === 'van' || b.style === 'suv';
     if (truck) {
-      const hx = hw * f.plan(0.1) - 0.22;
-      B.box(TRIM, d * hx, 0.7, f.z(0.13), 0.42, 0.18, 0.26, { color: 0x1c1f22, bottom: true });
-      B.box(HEAD, d * (hx - 0.03), 0.72, f.z(0.123), 0.3, 0.13, 0.26, { bottom: true });
-      B.box(blink, d * (hx + 0.155), 0.72, f.z(0.125), 0.07, 0.12, 0.26, { bottom: true });
-      B.box(TAIL, d * 0.62, 0.52, f.z(L - 0.02), 0.2, 0.12, 0.05, { bottom: true });
-      B.box(blink, d * 0.78, 0.52, f.z(L - 0.02), 0.1, 0.12, 0.05, { bottom: true });
-      B.box(BACK, d * 0.46, 0.52, f.z(L - 0.02), 0.09, 0.12, 0.05, { bottom: true });
+      p.box('plastic', d * (hw + mo), my, ms, 0.18, 0.34, 0.09, 0.03);
+      p.box('metal', d * (hw + 0.08), my + 0.02, ms + 0.02, 0.22, 0.025, 0.025, 0.008);
+      p.box('metal', d * (hw + 0.08), my + 0.28, ms + 0.02, 0.22, 0.025, 0.025, 0.008);
+      p.box('mirror', d * (hw + mo), my + 0.02, ms + 0.043, 0.15, 0.3, 0.008, 0.002);
     } else {
-      // 前照灯。外側ほど高く、つり上がった形
-      const n = b.noseH;
-      const slim = b.style === 'coupe' || spec.id === 'ev';
-      const x0 = b.style === 'box' ? 0.56 : slim ? 0.5 : 0.52;
-      const lo = (t: number) => n - (slim ? 0.2 : b.style === 'box' ? 0.27 : 0.235) + t * 0.035;
-      const hi = (t: number) => n - (slim ? 0.125 : b.style === 'box' ? 0.09 : 0.105) + t * (slim ? 0.05 : 0.055);
-      const part = (a: number, c: number, g: (t: number) => number, o: number) => (t: number) => g(a + (c - a) * t) + o;
-      const at = (t: number) => d * (x0 + (0.95 - x0) * t);
-      skin.add(TRIM, false, at(-0.03), at(1.02), (t) => lo(t) - 0.014, (t) => hi(t) + 0.012, 0.004, 0x17191b);
-      skin.add(HEAD, false, at(0.03), at(0.74), part(0.03, 0.74, lo, 0.004), part(0.03, 0.74, hi, -0.004), 0.008);
-      skin.add(blink, false, at(0.78), at(0.97), part(0.78, 0.97, lo, 0.004), part(0.78, 0.97, hi, -0.004), 0.008);
-      // 霧灯のくぼみ
-      skin.add(TRIM, false, d * 0.66, d * 0.86, 0.29, 0.38, 0.004, 0x15181a);
-      skin.add(TRIM, false, d * 0.73, d * 0.8, 0.31, 0.36, 0.008, 0xb9bec2);
-      // 尾灯
-      const th = b.tailH;
-      if (tall) {
-        const top = th - 0.05;
-        const y0 = th - (b.style === 'suv' ? 0.3 : 0.46);
-        skin.add(TRIM, true, d * 0.72, d * 0.97, y0 - 0.012, top + 0.01, 0.004, 0x1a1012);
-        const y1 = y0 + (top - y0) * 0.36;
-        const y2 = y0 + (top - y0) * 0.18;
-        skin.add(TAIL, true, d * 0.74, d * 0.955, y1 + 0.004, top, 0.009);
-        skin.add(blink, true, d * 0.74, d * 0.955, y2 + 0.003, y1 - 0.003, 0.009);
-        skin.add(BACK, true, d * 0.74, d * 0.955, y0, y2 - 0.003, 0.009);
-      } else {
-        const y0 = th - (slim ? 0.21 : 0.27);
-        const top = th - 0.09;
-        skin.add(TRIM, true, d * 0.44, d * 0.97, y0 - 0.012, top + 0.01, 0.004, 0x1a1012);
-        skin.add(TAIL, true, d * 0.62, d * 0.955, y0 + 0.055, top, 0.009);
-        skin.add(blink, true, d * 0.62, d * 0.955, y0, y0 + 0.049, 0.009);
-        skin.add(BACK, true, d * 0.46, d * 0.605, y0, top, 0.009);
-      }
-      skin.add(TRIM, true, d * 0.7, d * 0.88, 0.4, 0.435, 0.006, 0x8e1a14);
-      // 車体のすその黒い部分
-      const sill = spec.clearance + 0.035;
-      const s0 = spec.frontOverhang + spec.tireRadius + 0.09;
-      const s1 = spec.frontOverhang + spec.wheelbase - spec.tireRadius - 0.09;
-      const v: P3[] = [[d * (hw * 0.985 + 0.003), sill, f.z(s1)], [d * (hw * 0.985 + 0.003), sill, f.z(s0)], [d * (hw + 0.003), sill + 0.1, f.z(s0)], [d * (hw + 0.003), sill + 0.1, f.z(s1)]];
-      B.poly(TRIM, d > 0 ? v : v.reverse(), { color: 0x202326 });
+      p.box('plastic', d * (hw + 0.005), my + 0.005, ms - 0.01, 0.13, 0.03, 0.06, 0.012);
+      p.box('paint', d * (hw + mo), my + 0.02, ms - 0.01, 0.205, 0.125, 0.115, 0.045, d * 0.12);
+      p.box('plastic', d * (hw + mo), my + 0.003, ms + 0.005, 0.18, 0.06, 0.09, 0.02, d * 0.12);
+      p.box('mirror', d * (hw + mo - 0.002), my + 0.03, ms + 0.048, 0.165, 0.1, 0.008, 0.002, d * 0.12);
+      p.box('amber', d * (hw + mo + 0.04), my + 0.075, ms - 0.066, 0.1, 0.012, 0.012, 0.004, d * 0.3);
     }
-    // サイドの方向指示灯
-    B.box(blink, d * (hw + (truck ? 0 : 0.21)), my + 0.05, f.z(ms - 0.02), 0.02, 0.03, 0.08);
+    if (truck) continue;
+    // ドアの取っ手
+    for (const s of handles(f)) {
+      const y = f.belt(s) - 0.15;
+      p.box(b.style === 'suv' || b.style === 'van' ? 'chrome' : 'paint', d * (sideX(f, y + 0.012, s) + 0.012), y, s, 0.022, 0.026, 0.19, 0.01);
+    }
   }
-
-  // ---- 前後の部品 ----
-  if (truck) {
-    B.box(TRIM, 0, 0.5, f.z(0.13), hw * 1.15, 0.14, 0.262, { color: 0x15181a });
-    B.box(TRIM, 0, spec.clearance + 0.03, f.z(0.16), hw * 1.7, 0.08, 0.28, { color: 0x26292c });
-    B.box(TRIM, 0, 0.36, f.z(0.13), 0.33, 0.165, 0.275, { color: 0xe8e8e2 });
-    B.box(TRIM, 0, 0.4, f.z(L - 0.13), 0.33, 0.165, 0.262, { color: 0xe8e8e2 });
-  } else {
-    const n = b.noseH;
-    const c = spec.clearance;
-    const ev = spec.id === 'ev';
-    const big = b.style === 'suv' || b.style === 'van';
-    // 上のグリル
-    if (!ev) {
-      skin.add(TRIM, false, -0.47, 0.47, n - (big ? 0.27 : 0.215), n - 0.115, 0.004, 0x101214);
-      for (let i = 0; i < (big ? 3 : 2); i++) skin.add(TRIM, false, -0.46, 0.46, n - 0.15 - i * 0.045, n - 0.142 - i * 0.045, 0.007, 0x7d8387);
-    } else skin.add(TRIM, false, -0.47, 0.47, n - 0.155, n - 0.145, 0.005, 0x9fb4c4);
-    skin.add(TRIM, false, -0.05, 0.05, n - 0.185, n - 0.125, 0.011, 0xc9ced1);
-    // 下の開口部とスカート
-    skin.add(TRIM, false, -0.56, 0.56, (t) => 0.235 + Math.abs(t - 0.5) * 0.05, 0.345, 0.004, 0x0f1113);
-    skin.add(TRIM, false, -0.93, 0.93, c + 0.045, c + 0.085, 0.006, 0x202326);
-    B.box(TRIM, 0, 0.345, f.z(0.12), 0.33, 0.165, 0.262, { color: 0xe8e8e2 });
-    // ボンネットの継ぎ目
-    skin.add(TRIM, false, -0.93, 0.93, n - 0.05, n - 0.044, 0.003, 0x1b1d1f);
-    // うしろのバンパーと、荷室の扉の継ぎ目
-    const seam = b.style === 'sedan' || b.style === 'coupe' ? b.tailH - 0.33 : 0.56;
-    skin.add(TRIM, true, -0.95, 0.95, seam, seam + 0.008, 0.003, 0x1b1d1f);
-    skin.add(TRIM, true, -0.66, 0.66, c + 0.07, 0.36, 0.004, 0x1c1f21);
-    skin.add(TRIM, true, -0.05, 0.05, b.tailH - 0.17, b.tailH - 0.115, 0.008, 0xc9ced1);
-    const py = b.style === 'sedan' || b.style === 'coupe' ? 0.44 : 0.62;
-    B.box(TRIM, 0, py, f.z(L - 0.13), 0.33, 0.165, 0.27, { color: 0xe8e8e2 });
-  }
-  // 床下
-  B.box(TRIM, 0, spec.clearance + 0.02, f.z(L / 2), spec.width * 0.72, 0.16, L - 0.7, { color: 0x101214, bottom: true });
-  if (truck) {
-    const s0 = b.rearBaseS + 0.1;
-    const len = L - s0 - 0.02;
-    B.box(TRIM, 0, 0.72, f.z(s0 + len / 2), spec.width - 0.04, 0.08, len, { color: 0x6f5a45, bottom: true });
-    for (const d of [-1, 1]) B.box(PAINT, d * (hw - 0.03), 0.72, f.z(s0 + len / 2), 0.05, 0.46, len, { bottom: true });
-    B.box(PAINT, 0, 0.72, f.z(L - 0.045), spec.width - 0.04, 0.46, 0.05, { bottom: true });
-    B.box(TRIM, 0, 0.72, f.z(s0 + 0.03), spec.width - 0.1, 0.95, 0.05, { color: 0x3b4146 });
-    for (const d of [-1, 1]) B.box(TRIM, d * 0.38, 0.5, f.z(s0 + len / 2), 0.09, 0.22, len, { color: 0x1a1c1e, bottom: true });
-    for (const d of [-1, 1]) B.box(TRIM, d * (hw - 0.12), 0.45, f.z(2.5), 0.2, 0.22, 0.8, { color: 0x33373a, bottom: true });
-  }
-
-  return {
-    paint: B.take(PAINT), glass: B.take(GLASS), trim: B.take(TRIM), head: B.take(HEAD), tail: B.take(TAIL),
-    blinkL: B.take(LEFT), blinkR: B.take(RIGHT), reverse: B.take(BACK), wheel: wheelShape(spec),
+  // ナンバープレート
+  const plate = (y: number, rear: boolean) => {
+    const s = truck && rear ? spec.length + 0.004 : endS(f, 0, y, rear) + (rear ? 0.012 : -0.012);
+    const g = new RoundedBoxGeometry(0.34, 0.172, 0.014, 1, 0.004);
+    p.add(g, 'plastic', new Matrix4().makeTranslation(0, y, f.z(s)));
+    const [u0, v0, u1, v1] = ATLAS.plate;
+    const o = rear ? 0.0085 : -0.0085;
+    const w = 0.165;
+    const sx = rear ? 1 : -1;
+    p.add(geometry(
+      [-w * sx, y - 0.0825, f.z(s) + o, w * sx, y - 0.0825, f.z(s) + o, w * sx, y + 0.0825, f.z(s) + o, -w * sx, y + 0.0825, f.z(s) + o],
+      Array(4).fill([0, 0, sx]).flat(), [u0, v0, u1, v0, u1, v1, u0, v1], [0, 1, 2, 0, 2, 3]), null);
   };
+  plate(truck ? 0.44 : b.style === 'suv' || b.style === 'van' ? 0.46 : 0.4, false);
+  plate(truck ? 0.44 : plateRear(f), true);
+  // ワイパー
+  if (fine && !truck) for (const [x0, x1] of [[-0.02, -0.56], [0.52, 0.02]]) {
+    const at = (x: number, y: number) => new Vector3(x, y, 0).setZ(f.z(f.screenF(y) + 0.09 * (x / hw) ** 2) - 0.012);
+    const a = at(x0, b.cowlH + 0.05);
+    const c = at(x1, b.cowlH + 0.1);
+    const m = new Matrix4().lookAt(a, c, new Vector3(0, 1, 0)).setPosition(a.clone().add(c).multiplyScalar(0.5));
+    p.add(new RoundedBoxGeometry(0.014, 0.016, a.distanceTo(c), 1, 0.004), 'plastic', m);
+  }
+  if (!truck && b.style !== 'coupe') {
+    // 屋根のアンテナと、後ろの小さなひさし
+    p.box('paint', 0, f.roofAt(b.roofRearS - 0.32) - 0.015, b.roofRearS - 0.32, 0.045, 0.045, 0.13, 0.02);
+    if (b.style !== 'sedan') p.box('paint', 0, f.roof - 0.075, b.roofRearS + 0.05, f.cabinHalf(f.roof) * 2 - 0.12, 0.03, 0.16, 0.014);
+  }
+  if (b.style === 'suv' || b.style === 'van') for (const d of [-1, 1]) if (b.style === 'suv') p.box('metal', d * (f.cabinHalf(f.roof) - 0.09), f.roof - 0.035, (b.roofFrontS + b.roofRearS) / 2 + 0.05, 0.03, 0.045, b.roofRearS - b.roofFrontS - 0.35, 0.012);
+  if (b.style === 'coupe') {
+    p.box('paint', 0, b.tailH + 0.012, spec.length - 0.13, hw * 1.55, 0.022, 0.14, 0.01);
+    for (const d of [-1, 1]) p.add(new CylinderGeometry(0.045, 0.045, 0.12, 14).rotateX(Math.PI / 2), 'chrome', new Matrix4().makeTranslation(d * 0.52, 0.24, f.z(spec.length - 0.05)));
+  }
+  if (truck) {
+    // 荷台と車台
+    const s0 = b.rearBaseS + 0.12;
+    const L = spec.length;
+    const len = L - s0 - 0.02;
+    const m = s0 + len / 2;
+    p.box('wood', 0, 0.74, m, spec.width - 0.06, 0.06, len, 0.005);
+    for (const d of [-1, 1]) {
+      for (const [i, q] of [[0, 0.25], [1, 0.75]] as const) p.box('paint', d * (hw - 0.03), 0.74, s0 + len * q, 0.04, 0.4, len / 2 - 0.03, 0.01), void i;
+      for (const q of [0.01, 0.5, 0.99]) p.box('metal', d * (hw - 0.03), 0.68, s0 + len * q, 0.055, 0.48, 0.05, 0.01);
+      p.box('black', d * 0.38, 0.5, m - 0.1, 0.08, 0.2, len + 0.6, 0.01);
+      p.box('metal', d * (hw - 0.16), 0.44, 2.45, 0.24, 0.24, 0.7, 0.05);
+      p.box('metal', d * (hw - 0.05), 0.38, 2.55, 0.03, 0.03, 0.95, 0.01);
+      p.box('metal', d * (hw - 0.05), 0.52, 2.55, 0.03, 0.03, 0.95, 0.01);
+    }
+    p.box('paint', 0, 0.74, L - 0.045, spec.width - 0.14, 0.4, 0.04, 0.01);
+    p.box('metal', 0, 0.8, s0, spec.width - 0.12, 0.05, 0.05, 0.01);
+    p.box('metal', 0, 1.7, s0, spec.width - 0.12, 0.05, 0.05, 0.01);
+    for (let i = 0; i < 6; i++) p.box('metal', (i / 5 - 0.5) * (spec.width - 0.17), 0.8, s0, 0.04, 0.92, 0.04, 0.008);
+    p.box('black', 0, 0.44, L - 0.06, spec.width - 0.1, 0.14, 0.05, 0.01);
+    const lp = lampPlan(f);
+    for (const d of [-1, 1]) for (const [r, sw] of [[lp.tail, 'redLens'], [lp.blinkR, 'amber'], [lp.back, 'white']] as const) p.box(sw, (d * (r[0] + r[2])) / 2, r[1], L - 0.035, r[2] - r[0], r[3] - r[1], 0.03, 0.006);
+  }
+}
+
+/** ドアの合わせ目と取っ手の位置 */
+export function doors(f: BodyFrame) {
+  const { spec } = f;
+  const b = spec.body;
+  const two = b.style === 'coupe' || f.truck;
+  const B = b.eyeS + (f.truck ? 0.45 : two ? 0.42 : 0.2);
+  const C = Math.min(b.rearBaseS - 0.4, B + (b.style === 'van' || b.style === 'box' ? 1.0 : 0.85));
+  const hinge = f.truck ? 0.34 : Math.max(b.cowlS + 0.12, spec.frontOverhang + spec.tireRadius + 0.13);
+  return { two, B, C, hinge };
+}
+function handles(f: BodyFrame) {
+  const d = doors(f);
+  if (d.two) return [d.B - 0.17];
+  const slide = f.spec.body.style === 'van' || f.spec.body.style === 'box';
+  return [d.B - 0.15, slide ? d.B + 0.2 : d.C - 0.1];
+}
+export const plateRear = (f: BodyFrame) => (f.spec.body.style === 'sedan' || f.spec.body.style === 'coupe' ? 0.5 : f.spec.body.style === 'box' ? 0.56 : 0.72);
+
+function lamps(f: BodyFrame) {
+  const p = lampPlan(f);
+  const both = (fn: (d: number) => BufferGeometry[]) => mergeGeometries([...fn(-1), ...fn(1)])!;
+  const rect = (d: number, r: number[], rear: boolean) => {
+    if (f.truck && rear) {
+      const z = f.z(f.L) - 0.012;
+      const x = [d * r[0], d * r[2]].sort((a, b) => a - b);
+      return geometry([x[0], r[1], z, x[1], r[1], z, x[1], r[3], z, x[0], r[3], z], [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 0, 1, 0, 1, 1, 0, 1], [0, 1, 2, 0, 2, 3]);
+    }
+    return patch(f, rear, [d * r[0], d * r[2]], [r[1], r[3]]);
+  };
+  const strip = (d: number) => p.drl.slice(1).map((q, i) => {
+    const a = p.drl[i];
+    const steep = Math.abs(q[1] - a[1]) > Math.abs(q[0] - a[0]);
+    if (steep) return patch(f, false, [d * (Math.min(a[0], q[0]) - 0.006), d * (Math.max(a[0], q[0]) + 0.006)], [Math.min(a[1], q[1]), Math.max(a[1], q[1])]);
+    return patch(f, false, [d * a[0], d * q[0]], [a[1] - 0.006, a[1] + 0.006], (t) => [(q[1] - a[1]) * t, (q[1] - a[1]) * t]);
+  });
+  return {
+    head: both((d) => [...p.beam.map((e) => patch(f, false, [d * (e.x - e.r * 0.85), d * (e.x + e.r * 0.85)], [e.y - e.r * 0.8, e.y + e.r * 0.8])), ...strip(d)]),
+    tail: both((d) => [rect(d, p.tail, true)]),
+    reverse: both((d) => [rect(d, p.back, true)]),
+    blinkL: mergeGeometries([rect(-1, p.blinkF, false), rect(-1, p.blinkR, true)])!,
+    blinkR: mergeGeometries([rect(1, p.blinkF, false), rect(1, p.blinkR, true)])!,
+  };
+}
+
+const cache = new Map<string, unknown>();
+function once<T>(key: string, make: () => T): T {
+  if (!cache.has(key)) cache.set(key, make());
+  return cache.get(key) as T;
+}
+
+/** 自分の車の形（細かい） */
+export function carShape(spec: CarSpec): CarShape {
+  return once(`shape:${spec.id}`, () => {
+    const f = new BodyFrame(spec);
+    const p = new Parts(f);
+    p.add(buildBody(f, 0), null);
+    addParts(p, true);
+    return { body: p.merge(), ...lamps(f) };
+  });
+}
+
+/** 他の車・停めてある車の形（車輪まで1つにまとめた、軽いもの） */
+export function carModel(spec: CarSpec, far = false): BufferGeometry {
+  return once(`model:${spec.id}:${far}`, () => {
+    const f = new BodyFrame(spec);
+    const p = new Parts(f);
+    p.add(buildBody(f, far ? 2 : 1), null);
+    if (!far || f.truck) addParts(p, false);
+    const seg = far ? 9 : 16;
+    const R = spec.tireRadius;
+    const w = spec.tireWidth;
+    for (const [d, z, t] of [[-1, -1, spec.trackF], [1, -1, spec.trackF], [-1, 1, spec.trackR], [1, 1, spec.trackR]]) {
+      const M = new Matrix4().makeTranslation((d * t) / 2, R, (z * spec.wheelbase) / 2);
+      p.add(new LatheGeometry([[R * 0.93, -w * 0.5], [R, -w * 0.36], [R, w * 0.36], [R * 0.93, w * 0.5], [R * 0.7, w * 0.44]].map(([a, h]) => new Vector2(a, h)), seg).rotateZ(-Math.PI / 2).scale(d, 1, 1), 'rubber', M);
+      if (d < 0) flip(p.list[p.list.length - 1]);
+      const g = new CircleGeometry(R * 0.74, seg).rotateY((d * Math.PI) / 2).translate(d * w * 0.4, 0, 0);
+      const uv = g.getAttribute('uv');
+      const [u0, v0, u1, v1] = ATLAS.wheel;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + (u1 - u0) * uv.getX(i), v0 + (v1 - v0) * uv.getY(i));
+      p.add(g, null, M);
+    }
+    return p.merge();
+  });
+}
+function flip(g: BufferGeometry) {
+  const i = g.getIndex()!;
+  for (let t = 0; t < i.count; t += 3) {
+    const a = i.getX(t);
+    i.setX(t, i.getX(t + 1));
+    i.setX(t + 1, a);
+  }
+}
+
+export function carLamps(spec: CarSpec) {
+  return once(`lamps:${spec.id}`, () => lamps(new BodyFrame(spec)));
+}
+
+/** 運転席から見えるボンネット */
+export function bonnet(spec: CarSpec): BufferGeometry {
+  return once(`bonnet:${spec.id}`, () => {
+    const f = new BodyFrame(spec);
+    const n = net((x, y, s) => f.lower(x, y, s), [-f.hw - 0.12, spec.clearance - 0.1, -0.12], [f.hw + 0.12, spec.body.cowlH + 0.15, spec.body.cowlS + 0.45], [0.06, 0.05, 0.05]);
+    return toGeometry(f, n, (x, y, s) => s < spec.body.cowlS + 0.06 || (s < spec.body.cowlS + 0.35 && Math.abs(x) > f.hw - 0.09 && y < f.belt(s) - 0.02));
+  });
 }
 
 /** 車輪（中心が原点、回転軸は x）。+x 側が外 */
-export function wheelShape(spec: CarSpec, lite = false): BufferGeometry {
-  const B = new Builder(1e6);
-  const R = spec.tireRadius;
-  const w = spec.tireWidth;
-  const r = R - (spec.id === 'sports' ? 0.085 : 0.1);
-  const M = new Matrix4();
-  const rot = new Matrix4().makeRotationZ(Math.PI / 2);
-  if (lite) {
-    B.geo(TRIM, new CylinderGeometry(R, R, w, 14).applyMatrix4(rot), I, 0x191b1d);
-    B.geo(TRIM, new CylinderGeometry(r, r, w * 1.04, 10).applyMatrix4(rot), I, 0x8b8f92);
-    return B.take(TRIM);
-  }
-  const tire = new TorusGeometry(R - w * 0.32, w * 0.32, 7, 26).rotateY(Math.PI / 2).scale(1.45, 1, 1);
-  B.geo(TRIM, tire, I, 0x191b1d);
-  B.geo(TRIM, new CylinderGeometry(R - 0.012, R - 0.012, w * 0.72, 26, 1, true).applyMatrix4(rot), I, 0x191b1d);
-  B.geo(TRIM, new CylinderGeometry(r, r, w * 0.78, 20).applyMatrix4(rot), I, 0x2a2d30);
-  const steel = spec.body.style === 'truck';
-  if (steel) B.geo(TRIM, new CylinderGeometry(r * 0.8, r * 0.95, w * 0.84, 18).applyMatrix4(rot), I, 0xb9bcbc);
-  else for (let i = 0; i < 5; i++) {
-    M.makeRotationX((i / 5) * Math.PI * 2);
-    const spoke = new Shape([new Vector2(-0.045, 0), new Vector2(0.045, 0), new Vector2(0.03, r * 0.98), new Vector2(-0.03, r * 0.98)]);
-    const g = new ExtrudeGeometry(spoke, { depth: 0.02, bevelEnabled: false }).rotateY(Math.PI / 2).translate(w * 0.39, 0, 0);
-    B.geo(TRIM, g, M, 0xb4b8bb);
-  }
-  B.geo(TRIM, new CylinderGeometry(0.05, 0.05, w * 0.86, 10).applyMatrix4(rot), I, 0x9a9ea1);
-  // リムの縁
-  B.geo(TRIM, new TorusGeometry(r, 0.012, 5, 22).rotateY(Math.PI / 2).translate(w * 0.4, 0, 0), I, 0xa9adb0);
-  return B.take(TRIM);
+export function wheelShape(spec: CarSpec): BufferGeometry {
+  return once(`wheel:${spec.id}`, () => {
+    const p = new Parts(new BodyFrame(spec));
+    const R = spec.tireRadius;
+    const w = spec.tireWidth;
+    const r = R - (spec.id === 'sports' ? 0.085 : 0.1);
+    const lathe = (pts: [number, number][], sw: Swatch) => p.add(new LatheGeometry(pts.map(([a, h]) => new Vector2(a, h)), 40).rotateZ(-Math.PI / 2), sw);
+    // タイヤ：肩が丸く、溝がある
+    lathe(([[r - 0.004, w * 0.42], [r + 0.02, w * 0.49], [R - 0.035, w * 0.51], [R - 0.012, w * 0.45], [R - 0.001, w * 0.36], [R, w * 0.2], [R - 0.008, w * 0.18], [R - 0.008, w * 0.14], [R, w * 0.12], [R, -w * 0.12], [R - 0.008, -w * 0.14], [R - 0.008, -w * 0.18], [R, -w * 0.2], [R - 0.001, -w * 0.36], [R - 0.012, -w * 0.45], [R - 0.035, -w * 0.51], [r, -w * 0.45]] as [number, number][]).reverse(), 'rubber');
+    // リム
+    lathe(([[r - 0.02, -w * 0.4], [r - 0.028, w * 0.1], [r - 0.024, w * 0.34], [r - 0.012, w * 0.38], [r - 0.004, w * 0.45], [r + 0.006, w * 0.44], [r + 0.004, w * 0.41]] as [number, number][]).reverse(), 'alloy');
+    p.add(new CylinderGeometry(r * 0.72, r * 0.72, 0.022, 28).rotateZ(Math.PI / 2), 'disc', new Matrix4().makeTranslation(-w * 0.02, 0, 0));
+    p.add(new CylinderGeometry(r * 0.99, r * 0.99, 0.01, 20).rotateZ(Math.PI / 2), 'black', new Matrix4().makeTranslation(-w * 0.2, 0, 0));
+    const steel = spec.body.style === 'truck';
+    if (steel) {
+      lathe([[r - 0.02, w * 0.3], [r * 0.72, w * 0.08], [r * 0.6, w * 0.1], [r * 0.45, w * 0.36], [0.05, w * 0.4], [0, w * 0.4]], 'steel');
+      for (let i = 0; i < 6; i++) p.add(new CylinderGeometry(0.014, 0.014, 0.03, 6).rotateZ(Math.PI / 2), 'metal', new Matrix4().makeTranslation(w * 0.36, Math.sin(i * 1.047) * r * 0.36, Math.cos(i * 1.047) * r * 0.36));
+      for (let i = 0; i < 8; i++) p.add(new CircleGeometry(0.026, 10).rotateY(Math.PI / 2), 'black', new Matrix4().makeTranslation(w * 0.215, Math.sin(i * 0.785) * r * 0.84, Math.cos(i * 0.785) * r * 0.84));
+    } else {
+      const twin = spec.body.style !== 'box';
+      const n = twin ? 5 : 8;
+      for (let i = 0; i < n; i++) for (const e of twin ? [-1, 1] : [0]) {
+        const g = new RoundedBoxGeometry(0.028, r - 0.05, twin ? 0.026 : 0.034, 1, 0.007);
+        // 外へ向かって少しくぼむスポーク
+        const a = g.getAttribute('position');
+        for (let q = 0; q < a.count; q++) {
+          const t = (a.getY(q) + (r - 0.05) / 2) / (r - 0.05);
+          a.setX(q, a.getX(q) - 0.022 * Math.sin(t * Math.PI) + (1 - t) * 0.012);
+          a.setZ(q, a.getZ(q) * (1.5 - t * 0.6) + e * (0.012 + t * 0.032));
+          a.setY(q, a.getY(q) + (r - 0.05) / 2 + 0.03);
+        }
+        p.add(g, 'alloy', new Matrix4().makeRotationX((i / n) * Math.PI * 2).setPosition(w * 0.36, 0, 0));
+      }
+      p.add(new CylinderGeometry(0.056, 0.066, 0.05, 20).rotateZ(-Math.PI / 2), 'alloy', new Matrix4().makeTranslation(w * 0.36, 0, 0));
+      p.add(new CylinderGeometry(0.028, 0.028, 0.012, 16).rotateZ(Math.PI / 2), 'chrome', new Matrix4().makeTranslation(w * 0.36 + 0.026, 0, 0));
+      for (let i = 0; i < 5; i++) p.add(new CylinderGeometry(0.009, 0.009, 0.02, 6).rotateZ(Math.PI / 2), 'plastic', new Matrix4().makeTranslation(w * 0.36 + 0.02, Math.sin(i * 1.2566 + 0.6) * 0.045, Math.cos(i * 1.2566 + 0.6) * 0.045));
+    }
+    p.add(new TorusGeometry(r - 0.001, 0.007, 6, 36).rotateY(Math.PI / 2), 'alloy', new Matrix4().makeTranslation(w * 0.445, 0, 0));
+    return p.merge();
+  });
 }
 
-const shapes = new Map<string, CarShape>();
-export function carShape(spec: CarSpec): CarShape {
-  let s = shapes.get(spec.id);
-  if (!s) shapes.set(spec.id, (s = buildCarShape(spec)));
-  return s;
+const skinKey = (spec: CarSpec, detail: number) => `skin:${spec.id}:${detail}:${getQuality() === 'low'}`;
+/** 大きな絵は、その車を使い終わったら捨てる */
+export function dropSkin(spec: CarSpec, detail: number) {
+  for (const low of [true, false]) {
+    const key = `skin:${spec.id}:${detail}:${low}`;
+    const s = cache.get(key) as ReturnType<typeof paintSkin> | undefined;
+    s?.map.dispose();
+    s?.surface?.dispose();
+    cache.delete(key);
+  }
 }
 
-/** 動かない車・他の車に使う、車輪と灯火まで含めた「塗装以外」の形 */
-const statics = new Map<string, BufferGeometry>();
-export function staticTrim(spec: CarSpec): BufferGeometry {
-  let g = statics.get(spec.id);
-  if (g) return g;
-  const s = carShape(spec);
-  const tint = (src: BufferGeometry, c: [number, number, number]) => {
-    const o = src.clone();
-    const a = o.getAttribute('color');
-    for (let i = 0; i < a.count; i++) a.setXYZ(i, ...c);
-    return o;
+/** 車の下の、地面に落ちるやわらかい影 */
+export function contactShadow() {
+  return once('contact', () => canvasTexture(64, 128, (g) => {
+    g.filter = 'blur(6px)';
+    g.fillStyle = 'rgba(0,0,0,.7)';
+    g.fillRect(12, 9, 40, 110);
+  }));
+}
+
+/** 車の絵を貼る材質。色は color か、車ごとの色（instanceColor）で決まる */
+export function carMaterial(spec: CarSpec, color: number, detail: 1 | 2 = 1): Lit {
+  const f = new BodyFrame(spec);
+  const { map, surface } = once(skinKey(spec, detail), () => paintSkin(f, 1024 * detail, getQuality() !== 'low'));
+  for (const t of [map, surface]) if (t) t.wrapS = t.wrapT = ClampToEdgeWrapping;
+  const m = mat({ color, map, surface, rough: 1, metal: 1, env: 1.15 });
+  const axle = (s: number) => ATLAS.uv(0, 0, spec.tireRadius, s);
+  const holes = { value: [axle(spec.frontOverhang), axle(spec.frontOverhang + (f.truck ? 0 : spec.wheelbase))].map(([u, v]) => new Vector2(u, v)) };
+  const radius = { value: new Vector2(ATLAS.perMeter[0], ATLAS.perMeter[1]).multiplyScalar(f.arch) };
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.holes = holes;
+    sh.uniforms.holeR = radius;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform vec2 holes[2];\nuniform vec2 holeR;`)
+      // タイヤの穴は、絵の解像度に関係なくきれいな円で抜く
+      .replace('#include <map_fragment>', `
+        if (vMapUv.y > ${ATLAS.sideV.toFixed(4)}) { if (length((vMapUv - holes[0]) / holeR) < 1.0 || length((vMapUv - holes[1]) / holeR) < 1.0) discard; }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec4 skin = texture2D(map, vMapUv);
+        diffuseColor.rgb = mix(diffuseColor.rgb, skin.rgb, skin.a);`);
   };
-  const parts = [s.trim.clone(), tint(s.glass, [0.018, 0.026, 0.032]), tint(s.head, [0.8, 0.82, 0.85]), tint(s.tail, [0.28, 0.01, 0.01]), tint(s.blinkL, [0.45, 0.16, 0.02]), tint(s.blinkR, [0.45, 0.16, 0.02]), tint(s.reverse, [0.55, 0.56, 0.58])];
-  const wheel = wheelShape(spec, true);
-  for (const [x, z, front] of [[-1, -1, 1], [1, -1, 1], [-1, 1, 0], [1, 1, 0]]) {
-    const t = (front ? spec.trackF : spec.trackR) / 2;
-    const w = wheel.clone();
-    if (x < 0) w.rotateY(Math.PI);
-    parts.push(w.translate(x * t, spec.tireRadius, (z * spec.wheelbase) / 2));
-  }
-  g = mergeGeometries(parts)!;
-  statics.set(spec.id, g);
-  return g;
+  m.shadowSide = DoubleSide;
+  m.customProgramCacheKey = () => 'car';
+  return m;
 }
-

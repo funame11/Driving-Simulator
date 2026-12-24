@@ -1,10 +1,10 @@
 import { IcosahedronGeometry, Matrix4, Quaternion, Vector3 } from 'three';
-import type { Builder, P3 } from './builder';
+import { linear, type Builder, type P3 } from './builder';
 import { canvasTexture, getQuality, mat, rng, type Materials } from './materials';
 
 export const WHITE = 0xf1f1ec;
 export const YELLOW = 0xe9ab1c;
-const FONT = '"Hiragino Sans","Noto Sans CJK JP","Noto Sans JP","Yu Gothic","IPAGothic",sans-serif';
+export const FONT = '"Hiragino Sans","Noto Sans CJK JP","Noto Sans JP","Yu Gothic","IPAGothic",sans-serif';
 
 type HeightFn = (x: number, z: number) => number;
 
@@ -145,112 +145,366 @@ export class Kit {
     this.b.poly(m, [at(-w / 2, 0), at(w / 2, 0), at(w / 2, h), at(-w / 2, h)], { uvs: [[0, 0], [1, 0], [1, 1], [0, 1]], cast: true });
   }
 
-  /** 文字だけの看板 */
-  plate(text: string, bg: string, fg: string, x: number, y: number, z: number, yaw: number, w: number, h: number) {
+  /** 文字だけの看板。tall を true にすると縦書き */
+  plate(text: string, bg: string, fg: string, x: number, y: number, z: number, yaw: number, w: number, h: number, tall = false) {
+    if (tall) {
+      const chars = [...text];
+      const m = this.m.sign(`tall:${text}${bg}`, 192, 256, (g) => {
+        g.fillStyle = bg; g.fillRect(0, 0, 192, 256);
+        g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 4; g.strokeRect(2, 2, 188, 252);
+        g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+        const two = chars.length > 3;
+        const n = two ? 2 : chars.length;
+        const size = Math.min(two ? 88 : 150, 232 / n);
+        g.font = `900 ${size * 0.94}px ${FONT}`;
+        chars.forEach((c, i) => g.fillText(c, two ? 138 - Math.floor(i / 2) * 88 : 96, 128 + ((two ? i % 2 : i) - (n - 1) / 2) * size * 1.02 + 4));
+      });
+      this.board(m, x, y, z, yaw, w, h, 0);
+      return;
+    }
     const px = Math.round(Math.min(1024, (256 * w) / h));
     const f = label(text, bg, fg, px, 256);
     this.board(this.m.sign(`plate:${text}${bg}${px}`, px, 256, f.draw), x, y, z, yaw, w, h);
   }
 
-  private leaf = [new IcosahedronGeometry(1, 0), new IcosahedronGeometry(1, 1)];
-  tree(x: number, z: number, size: number, rand: () => number, kind: 'round' | 'cedar' = 'round') {
+  /** 停めてある車（props.ts がまとめて描く） */
+  readonly cars: { index: number; M: Matrix4; color: number }[] = [];
+
+  private core = new IcosahedronGeometry(1, 1);
+  /** 木。lite は遠くの森用 */
+  tree(x: number, z: number, size: number, rand: () => number, kind: 'round' | 'cedar' = 'round', lite = false) {
     const y = this.h(x, z) - 0.1;
-    const M = new Matrix4();
-    const Q = new Quaternion();
-    if (kind === 'cedar') {
-      const c = [0x2f4a33, 0x35533a, 0x2a4230][(rand() * 3) | 0];
-      this.b.pole(this.m.solid, x, y, z, 0.16 * size, 1.6 * size, 0x5b4a3a, 0.13 * size, 5);
-      this.b.pole(this.m.foliage, x, y + 1.1 * size, z, 1.45 * size, 3.2 * size, c, 0.55 * size, 6);
-      this.b.pole(this.m.foliage, x, y + 3.2 * size, z, 1.05 * size, 3.6 * size, c, 0.02, 6);
-      return;
-    }
+    if (kind === 'cedar') rand();
     // 木ごとの乱数を使い、画質が変わっても街並みの配置が変わらないようにする
     const r = rng(Math.round(Math.abs(x * 73.1 + z * 31.7) * 10) + 1);
-    const cs = [0x55773c, 0x4c6c36, 0x638545, 0x5a7a3a];
-    this.b.pole(this.m.solid, x, y, z, 0.13 * size, 2.3 * size, 0x6a5642, 0.09 * size, 5);
-    if (getQuality() !== 'low') {
-      const c = cs[(r() * cs.length) | 0];
-      for (let i = 0; i < 4; i++) {
-        const s = size * (0.72 + r() * 0.4) * (i === 3 ? 0.85 : 1);
-        const a = (i / 3) * Math.PI * 2 + r();
-        const off = i === 3 ? 0.1 : 0.62;
-        this.leafBall([x + Math.cos(a) * off * size, y + size * (i === 3 ? 3.75 : 2.55 + r() * 0.55), z + Math.sin(a) * off * size], s, [x, y + size * 2.6, z], c, r);
-      }
-      return;
+    const low = getQuality() === 'low';
+    if (kind === 'cedar') return this.cedar(x, y, z, size, r, lite || low);
+    const tint = [0xefe6e0, 0xdcdcc4, 0xeadfbe, 0xcdd2c0][(r() * 4) | 0];
+    const H = size * (4.6 + r() * 1.3);
+    const trunk = size * (1.75 + r() * 0.5);
+    const R = size * (1.35 + r() * 0.35);
+    const cy = y + trunk + (H - trunk) * 0.48;
+    const ry = (H - trunk) * 0.56;
+    const lean = [(r() - 0.5) * 0.3 * size, (r() - 0.5) * 0.3 * size];
+    const fork: P3 = [x + lean[0] * 0.5, y + trunk, z + lean[1] * 0.5];
+    this.b.limb(this.m.bark, [x, y - 0.1, z], fork, 0.15 * size, 0.095 * size, 0xcfc4b6, lite ? 4 : 8, 0.6);
+    const limbs = lite ? 0 : low ? 2 : 5;
+    for (let i = 0; i < limbs; i++) {
+      const a = (i / limbs) * Math.PI * 2 + r();
+      const e: P3 = [x + lean[0] + Math.cos(a) * R * 0.62, cy + ry * (r() * 0.7 - 0.1), z + lean[1] + Math.sin(a) * R * 0.62];
+      this.b.limb(this.m.bark, [fork[0], fork[1] - 0.1, fork[2]], e, 0.065 * size, 0.022 * size, 0xb8ac9d, 4, 0.6, false);
     }
-    for (let i = 0; i < 3; i++) {
-      const s = size * (0.85 + r() * 0.5);
-      Q.setFromAxisAngle(new Vector3(r(), r(), r()).normalize(), r() * 6);
-      M.compose(new Vector3(x + (r() - 0.5) * size * 1.1, y + size * (2.4 + i * 0.6 + r() * 0.3), z + (r() - 0.5) * size * 1.1), Q, new Vector3(s, s * 0.85, s));
-      this.b.geo(this.m.foliage, this.leaf[0], M, cs[(r() * cs.length) | 0]);
+    // 芯：向こうが透けすぎないようにし、影も落とす
+    const M = new Matrix4().compose(new Vector3(x + lean[0], cy, z + lean[1]), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), r() * 6), new Vector3(R * 0.7, ry * 0.74, R * 0.7));
+    this.b.geo(this.m.foliage, this.core, M, 0x9a9a90);
+    const n = lite ? 9 : low ? 14 : getQuality() === 'high' ? 62 : 38;
+    this.crown([x + lean[0], cy, z + lean[1]], R, ry, n, (lite ? 1.05 : low ? 0.9 : getQuality() === 'high' ? 0.64 : 0.74) * size, tint, r);
+  }
+
+  /** 楕円体の表面に沿って、葉の束の絵を並べる */
+  private crown(o: P3, R: number, ry: number, n: number, w: number, tint: number, r: () => number) {
+    const nn = new Vector3();
+    const u = new Vector3();
+    const v = new Vector3();
+    const T = linear(tint);
+    for (let i = 0; i < n; i++) {
+      const h = 1 - (1.86 * (i + 0.5)) / n;
+      const a = i * 2.39996 + r() * 0.9;
+      const q = Math.sqrt(Math.max(0, 1 - h * h));
+      // でこぼこのある輪郭にする
+      const lump = 0.74 + 0.2 * Math.sin(a * 2.3 + h * 4 + o[0]) + r() * 0.18;
+      const dir: P3 = [Math.cos(a) * q, h, Math.sin(a) * q];
+      const c: P3 = [o[0] + dir[0] * R * lump, o[1] + dir[1] * ry * lump, o[2] + dir[2] * R * lump];
+      nn.set(dir[0] + (r() - 0.5) * 1.5, dir[1] * 0.8 + (r() - 0.5) * 1.3 + 0.15, dir[2] + (r() - 0.5) * 1.5).normalize();
+      u.set(r() - 0.5, r() - 0.5, r() - 0.5).cross(nn).normalize();
+      v.copy(nn).cross(u);
+      const s = w * (0.8 + r() * 0.45);
+      const pts: P3[] = [];
+      const nor: P3[] = [];
+      const col: P3[] = [];
+      for (const [e, f] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const p: P3 = [c[0] + (u.x * e + v.x * f) * s, c[1] + (u.y * e + v.y * f) * s, c[2] + (u.z * e + v.z * f) * s];
+        const k: P3 = [(p[0] - o[0]) / R, (p[1] - o[1]) / ry + 0.25, (p[2] - o[2]) / R];
+        const l = Math.hypot(...k) || 1;
+        pts.push(p);
+        nor.push([k[0] / l, k[1] / l, k[2] / l]);
+        // 下のほう・内側ほど暗い
+        const g = Math.min(1.12, 0.5 + 0.34 * Math.min(1.2, l) + 0.3 * Math.max(-0.6, (p[1] - o[1]) / ry));
+        col.push([T[0] * g, T[1] * g, T[2] * g]);
+      }
+      this.b.card(this.m.leaves, pts, nor, col, [[0, 0], [1, 0], [1, 1], [0, 1]], getQuality() === 'high');
     }
   }
 
-  /** 葉のかたまり。暗い芯のまわりに、葉の絵の板を並べる */
-  private leafBall(o: P3, s: number, center: P3, color: number, r: () => number, cards = 13) {
-    const M = new Matrix4().compose(new Vector3(...o), new Quaternion().setFromAxisAngle(new Vector3(r(), 1, r()).normalize(), r() * 6), new Vector3(s * 0.8, s * 0.68, s * 0.8));
-    this.b.geo(this.m.foliage, this.leaf[0], M, mix(color, 0x1f2a16, 0.55));
-    const n = new Vector3();
-    const u = new Vector3();
-    const v = new Vector3();
-    const out = new Vector3();
-    for (let i = 0; i < cards; i++) {
-      // 球の表面にほぼ均等に並べる
-      const h = 1 - (2 * (i + 0.5)) / cards;
-      const a = i * 2.39996 + r() * 0.7;
-      const q = Math.sqrt(1 - h * h);
-      n.set(Math.cos(a) * q, h, Math.sin(a) * q);
-      const px = o[0] + n.x * s * 0.74;
-      const py = o[1] + n.y * s * 0.62;
-      const pz = o[2] + n.z * s * 0.74;
-      out.set(px - center[0], (py - center[1]) * 0.9 + 0.35 * s, pz - center[2]).normalize();
-      n.x += (r() - 0.5) * 0.9;
-      n.y += (r() - 0.5) * 0.9;
-      n.z += (r() - 0.5) * 0.9;
-      n.normalize();
-      u.set(r() - 0.5, r() - 0.5, r() - 0.5).cross(n).normalize();
-      v.copy(n).cross(u);
-      const w = s * (0.78 + r() * 0.3);
-      const at = (a1: number, b1: number): P3 => [px + (u.x * a1 + v.x * b1) * w, py + (u.y * a1 + v.y * b1) * w, pz + (u.z * a1 + v.z * b1) * w];
-      const shade = 0.72 + 0.5 * Math.max(0, Math.min(1, (py - center[1]) / (s * 2.2) + 0.45)) + (r() - 0.5) * 0.12;
-      this.b.poly(this.m.leaves, [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], { color: scaleColor(color, shade), uvs: [[0, 0], [1, 0], [1, 1], [0, 1]], normal: [out.x, out.y, out.z], receive: false });
+  private cedar(x: number, y: number, z: number, size: number, r: () => number, lite: boolean) {
+    const H = size * (6.2 + r() * 2.2);
+    const W = size * (1.7 + r() * 0.4);
+    this.b.limb(this.m.bark, [x, y, z], [x, y + H * 0.55, z], 0.15 * size, 0.07 * size, 0xb39c88, lite ? 4 : 6, 0.5);
+    const tone = 0.8 + r() * 0.42;
+    const turn = r() * 3;
+    const planes = lite ? 2 : 3;
+    const rows = lite ? 2 : 4;
+    const y0 = y + H * 0.14;
+    const core = new Matrix4().makeScale(W * 0.2, H * 0.36, W * 0.2).setPosition(x, y + H * 0.5, z);
+    this.b.geo(this.m.foliage, this.core, core, 0x8f9a86);
+    for (let i = 0; i < rows; i++) {
+      const t = i / rows;
+      const w = W * (1 - t * 0.8) * (0.92 + r() * 0.16);
+      const h = (H * 0.92) * (lite ? 0.62 : 0.4);
+      const b = y0 + (H * 0.88 - h) * (i / Math.max(1, rows - 1));
+      for (let p = 0; p < planes; p++) {
+        const a = turn + (p / planes) * Math.PI + i * 0.6;
+        const c = Math.cos(a) * w;
+        const s = Math.sin(a) * w;
+        const g = tone * (0.95 + 0.4 * t);
+        const d = tone * (0.6 + 0.4 * t);
+        const C = Math.cos(a) * 0.86;
+        const S = Math.sin(a) * 0.86;
+        this.b.card(this.m.cedar, [[x - c, b, z - s], [x + c, b, z + s], [x + c, b + h, z + s], [x - c, b + h, z - s]], [[-C, 0.4, -S], [C, 0.4, S], [C, 0.6, S], [-C, 0.6, -S]], [[d, d, d], [d, d, d], [g, g, g], [g, g, g]], [[0, 0], [1, 0], [1, 1], [0, 1]], getQuality() === 'high');
+      }
     }
   }
 
   shrub(x: number, z: number, s: number, rand: () => number) {
-    const pick = [0x4f6f38, 0x5b7c41][(rand() * 2) | 0];
-    const turn = rand() * 6;
-    if (getQuality() !== 'low') {
-      const y = this.h(x, z);
-      this.leafBall([x, y + s * 0.42, z], s * 0.8, [x, y, z], pick, rng(Math.round(Math.abs(x * 73.1 + z * 31.7) * 10) + 1), 9);
-      return;
+    rand();
+    rand();
+    const y = this.h(x, z);
+    const r = rng(Math.round(Math.abs(x * 73.1 + z * 31.7) * 10) + 1);
+    const M = new Matrix4().makeScale(s * 0.68, s * 0.56, s * 0.68).setPosition(x, y + s * 0.4, z);
+    this.b.geo(this.m.foliage, this.core, M, 0xa5a59a);
+    this.crown([x, y + s * 0.42, z], s * 0.8, s * 0.62, getQuality() === 'low' ? 6 : 11, s * 0.55, [0xffffff, 0xdfeccb][(r() * 2) | 0], r);
+  }
+
+  /** 低く刈り込んだ植え込み。(x, z) が中心で、yaw の向きに長さ len */
+  hedge(x: number, z: number, yaw: number, len: number, w = 0.8, h = 0.62) {
+    const y = this.h(x, z);
+    const r = rng(Math.round(Math.abs(x * 73.1 + z * 31.7) * 10) + 1);
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const T = linear([0xe9f2cf, 0xffffff, 0xf0e6c0][(r() * 3) | 0]);
+    this.b.box(this.m.foliage, x, y, z, w * 0.96, h * 0.97, len, { rot: yaw, color: 0xc4c4b4 });
+    const at = (a: number, v: number, l: number): P3 => [x + a * c - l * s, y + v, z - a * s - l * c];
+    const face = (p: P3[], n: P3, a: number, b: number, lo: number, hi: number) => {
+      const u = r();
+      this.b.card(this.m.leaves, p, [n, n, n, n], [lo, lo, hi, hi].map((g): P3 => [T[0] * g, T[1] * g, T[2] * g]), [[0.28 + u * 0.1, 0.3], [0.28 + u * 0.1 + a, 0.3], [0.28 + u * 0.1 + a, 0.3 + b], [0.28 + u * 0.1, 0.3 + b]]);
+    };
+    const n = Math.max(1, Math.round(len / 0.7));
+    const q = len / n;
+    for (let i = 0; i < n; i++) {
+      const l0 = -len / 2 + i * q;
+      const l1 = l0 + q;
+      const e = (r() - 0.5) * 0.07;
+      for (const d of [-1, 1]) {
+        const X = d * (w / 2 + e * 0.5);
+        const p = [at(X, 0, d > 0 ? l0 : l1), at(X, 0, d > 0 ? l1 : l0), at(X * 0.94, h + e, d > 0 ? l1 : l0), at(X * 0.94, h + e, d > 0 ? l0 : l1)];
+        face(p.reverse(), [d * c * 0.9, 0.42, -d * s * 0.9], 0.36, 0.34, 0.95, 0.5);
+      }
+      face([at(-w / 2, h + e, l0), at(w / 2, h + e, l0), at(w / 2, h - e, l1), at(-w / 2, h - e, l1)], [0, 1, 0], 0.32, 0.3, 1.02, 1.02);
     }
-    const M = new Matrix4().compose(new Vector3(x, this.h(x, z) + s * 0.35, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), turn), new Vector3(s, s * 0.7, s));
-    this.b.geo(this.m.foliage, this.leaf[0], M, pick);
+  }
+
+  /** 草むら。いくつかの板を交差させる */
+  grass(x: number, z: number, s: number, r: () => number, tint: P3 = [1, 1, 1]) {
+    const y = this.h(x, z) - 0.03;
+    for (let i = 0; i < 2; i++) {
+      const a = r() * 3 + i * 1.5;
+      const c = Math.cos(a) * s;
+      const d = Math.sin(a) * s;
+      const g = 0.8 + r() * 0.35;
+      const lo: P3 = [tint[0] * g * 0.6, tint[1] * g * 0.6, tint[2] * g * 0.6];
+      const hi: P3 = [tint[0] * g * 1.15, tint[1] * g * 1.15, tint[2] * g];
+      this.b.card(this.m.tuft, [[x - c, y, z - d], [x + c, y, z + d], [x + c, y + s, z + d], [x - c, y + s, z - d]], [[0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]], [lo, lo, hi, hi], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    }
+  }
+
+  /** 稲や麦の列。1枚の長い板に草の絵をくり返す */
+  cropRow(a: P3, c: P3, h: number, tint: P3) {
+    const n = Math.max(1, Math.round(Math.hypot(c[0] - a[0], c[2] - a[2]) / (h * 2.4)));
+    const lo: P3 = [tint[0] * 0.6, tint[1] * 0.6, tint[2] * 0.6];
+    const up = (p: P3): P3 => [p[0], p[1] + h, p[2]];
+    const N: P3 = [0, 1, 0];
+    this.b.card(this.m.tuft, [a, c, up(c), up(a)], [N, N, N, N], [lo, lo, tint, tint], [[0, 0.02], [n, 0.02], [n, 0.98], [0, 0.98]]);
+  }
+
+  /** 歩道と車道のあいだの柵（ガードパイプ） */
+  guardPipe(a: [number, number], c: [number, number], color = 0xe8e9e6, base = 0) {
+    const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const n = Math.max(1, Math.round(len / 2));
+    const y = (p: [number, number]) => this.h(p[0], p[1]) + base;
+    for (let i = 0; i <= n; i++) {
+      const p: [number, number] = [a[0] + ((c[0] - a[0]) * i) / n, a[1] + ((c[1] - a[1]) * i) / n];
+      this.b.pole(this.m.metal, p[0], y(p), p[1], 0.045, 0.8, color, 0.045, 7);
+    }
+    for (const h of [0.3, 0.52, 0.76]) this.b.limb(this.m.metal, [a[0], y(a) + h, a[1]], [c[0], y(c) + h, c[1]], 0.027, 0.027, color, 6);
+  }
+
+  /** 点字ブロック */
+  tactile(a: [number, number], c: [number, number], up: number) {
+    const m = this.m.decal('tactile', 256, (g) => {
+      g.fillStyle = '#c9a02a'; g.fillRect(0, 0, 256, 256);
+      g.strokeStyle = 'rgba(70,50,10,.55)'; g.lineWidth = 4; g.strokeRect(0, 0, 256, 256);
+      for (let i = 0; i < 4; i++) { g.fillStyle = '#e6bf46'; g.fillRect(28 + i * 56, 18, 28, 220); g.fillStyle = 'rgba(80,55,10,.5)'; g.fillRect(54 + i * 56, 18, 5, 220); }
+    });
+    const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const n = Math.round(len / 0.3);
+    const yaw = Math.atan2(-(c[0] - a[0]), -(c[1] - a[1]));
+    const mx = m.map!;
+    mx.wrapS = mx.wrapT = 1000;
+    const cs = Math.cos(yaw) * 0.15;
+    const sn = Math.sin(yaw) * 0.15;
+    const at = (p: [number, number], d: number): P3 => [p[0] + d * cs, this.h(p[0], p[1]) + up, p[1] - d * sn];
+    this.b.poly(m, [at(a, -1), at(a, 1), at(c, 1), at(c, -1)], { uvs: [[0, 0], [1, 0], [1, n], [0, n]], normal: [0, 1, 0] });
+  }
+
+  /** コンクリートの側溝などの帯 */
+  strip(a: [number, number], c: [number, number], w: number, color: number, up = 0.005) {
+    const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
+    const nx = (-(c[1] - a[1]) / l) * (w / 2);
+    const nz = ((c[0] - a[0]) / l) * (w / 2);
+    const at = (p: [number, number], d: number): P3 => [p[0] + nx * d, this.h(p[0], p[1]) + up, p[1] + nz * d];
+    this.b.poly(this.m.gutter, [at(a, 1), at(c, 1), at(c, -1), at(a, -1)], { color, normal: [0, 1, 0] });
+  }
+
+  /** 自動販売機。rot の向きが正面 */
+  vending(x: number, y: number, z: number, rot: number, color: number) {
+    this.b.box(this.m.metal, x, y, z, 1, 1.85, 0.72, { rot, color });
+    const m = this.m.sign('vending', 256, 480, (g) => {
+      const r = rng(6);
+      g.fillStyle = '#e8eaec'; g.fillRect(0, 0, 256, 480);
+      g.fillStyle = '#f7fbff'; g.fillRect(14, 16, 228, 250);
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 9; i++) {
+        g.fillStyle = ['#c0392b', '#2f6db5', '#e3b23c', '#3d8c5a', '#5b3a29', '#e8e6df', '#d9722c'][(r() * 7) | 0];
+        g.fillRect(22 + i * 24.4, 26 + j * 80, 17, 52);
+        g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(24 + i * 24.4, 28 + j * 80, 4, 48);
+        g.fillStyle = '#3a6ea8'; g.fillRect(24 + i * 24.4, 84 + j * 80, 13, 7);
+      }
+      g.fillStyle = '#c9ced2'; g.fillRect(14, 280, 228, 90);
+      g.fillStyle = '#2b2f33'; g.fillRect(186, 290, 40, 62); g.fillRect(30, 396, 196, 56);
+    });
+    const c = Math.cos(rot);
+    const s = Math.sin(rot);
+    this.board(m, x + s * 0.362, y + 0.05, z + c * 0.362, rot, 0.94, 1.76, 0.002);
+  }
+
+  /** 波形のガードレール。both は両側に板のある中央分離帯 */
+  wBeam(a: P3, c: P3, y: number, both = false) {
+    const l = Math.hypot(c[0] - a[0], c[2] - a[2]) || 1;
+    const nx = -(c[2] - a[2]) / l;
+    const nz = (c[0] - a[0]) / l;
+    // 断面 [出っぱり, 高さ]
+    const S: [number, number][] = [[0.0, -0.17], [0.07, -0.13], [0.07, -0.06], [0.01, -0.02], [0.01, 0.02], [0.07, 0.06], [0.07, 0.13], [0.0, 0.17]];
+    for (const d of [-1, 1]) for (let i = 0; i < S.length - 1; i++) {
+      const o = both ? 0.08 : 0.02;
+      const at = (p: P3, [e, v]: [number, number]): P3 => [p[0] + nx * d * (e + o), p[1] + y + v, p[2] + nz * d * (e + o)];
+      const q = [at(a, S[i]), at(c, S[i]), at(c, S[i + 1]), at(a, S[i + 1])];
+      this.b.poly(this.m.metal, d > 0 ? q : q.reverse(), { color: 0xeceeed, cast: i % 3 === 0 });
+    }
+  }
+
+  /** マンホール */
+  manhole(x: number, z: number, yaw: number) {
+    const m = this.m.decal('manhole', 128, (g) => {
+      g.fillStyle = '#4a4947'; g.beginPath(); g.arc(64, 64, 62, 0, 7); g.fill();
+      g.fillStyle = '#6b6965'; g.beginPath(); g.arc(64, 64, 56, 0, 7); g.fill();
+      g.strokeStyle = '#3e3d3b'; g.lineWidth = 3;
+      for (let i = 1; i < 5; i++) { g.beginPath(); g.arc(64, 64, i * 11, 0, 7); g.stroke(); }
+      for (let i = 0; i < 12; i++) { g.beginPath(); g.moveTo(64, 64); g.lineTo(64 + Math.cos(i * 0.5236) * 54, 64 + Math.sin(i * 0.5236) * 54); g.stroke(); }
+    });
+    this.flat(m, x, z, yaw, 0.68, 0.68, 0.009);
+  }
+
+  /** 掘り返して埋めた跡 */
+  patch(x: number, z: number, yaw: number, w: number, l: number, shade = 0.72) {
+    const m = this.m.decal('patch', 256, (g) => {
+      g.fillStyle = 'rgba(24,24,25,.3)'; g.fillRect(6, 6, 244, 244);
+      g.strokeStyle = 'rgba(10,10,11,.6)'; g.lineWidth = 5; g.strokeRect(6, 6, 244, 244);
+    });
+    this.flat(m, x, z, yaw, w, l, 0.006, Math.round(shade * 255) * 0x10101);
+  }
+
+  /** ひび割れ */
+  crack(x: number, z: number, yaw: number, l: number) {
+    const m = this.m.decal('crack', 256, (g) => {
+      const r = rng(4);
+      g.strokeStyle = 'rgba(14,14,15,.8)';
+      g.lineJoin = 'round';
+      const go = (px: number, py: number, a: number, n: number, w: number) => {
+        g.lineWidth = w;
+        g.beginPath();
+        g.moveTo(px, py);
+        for (let i = 0; i < n; i++) {
+          a += (r() - 0.5) * 1.1;
+          px += Math.cos(a) * 9;
+          py += Math.sin(a) * 9;
+          g.lineTo(px, py);
+          if (n > 14 && r() < 0.16) { g.stroke(); go(px, py, a + (r() < 0.5 ? 1 : -1), 7, w * 0.6); g.lineWidth = w; g.beginPath(); g.moveTo(px, py); }
+          a += (Math.PI / 2 - a) * 0.3;
+        }
+        g.stroke();
+      };
+      go(110, 2, 1.5, 28, 3);
+    });
+    this.flat(m, x, z, yaw, l * 0.7, l, 0.007);
+  }
+
+  private flat(m: Parameters<Builder['poly']>[0], x: number, z: number, yaw: number, w: number, l: number, up: number, color = 0xffffff) {
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const at = (lx: number, lz: number): P3 => {
+      const wx = x + lx * c + lz * s;
+      const wz = z - lx * s + lz * c;
+      return [wx, this.h(wx, wz) + up, wz];
+    };
+    this.b.poly(m, [at(-w / 2, l / 2), at(w / 2, l / 2), at(w / 2, -l / 2), at(-w / 2, -l / 2)], { uvs: [[0, 0], [1, 0], [1, 1], [0, 1]], normal: [0, 1, 0], color });
   }
 
   /** 電柱 */
   utilityPole(x: number, z: number, yaw: number) {
     const y = this.h(x, z);
-    this.b.pole(this.m.solid, x, y, z, 0.17, 9.5, 0x9a9891, 0.12);
+    const M = this.m.metal;
+    this.b.limb(this.m.solid, [x, y, z], [x, y + 11, z], 0.17, 0.115, 0xb3b0a8, 10);
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
-    for (const h of [8.9, 8.1]) this.b.beam(this.m.solid, [x - 0.8 * c, y + h, z + 0.8 * s], [x + 0.8 * c, y + h, z - 0.8 * s], 0.09, 0x6d6f70);
-    this.b.pole(this.m.solid, x + 0.32 * c, y + 6.7, z - 0.32 * s, 0.2, 0.8, 0x8b9092);
+    const at = (o: number, h: number, f = 0): P3 => [x + o * c + f * s, y + h, z - o * s + f * c];
+    for (const [h, w] of [[10.6, 0.95], [9.7, 0.8]] as const) {
+      this.b.beam(M, at(-w, h, 0.13), at(w, h, 0.13), 0.075, 0x9a9d9c);
+      for (const o of [-w + 0.08, 0.32, w - 0.08]) this.b.pole(M, ...at(o, h + 0.04, 0.13), 0.045, 0.17, 0xe9e7df, 0.03, 6);
+    }
+    if (getQuality() === 'low') return;
+    // 変圧器と、足もとの黄色い板、巻き看板
+    const r = rng(Math.round(Math.abs(x * 13.1 + z * 7.7) * 10) + 1);
+    if (r() < 0.55) {
+      for (const o of r() < 0.4 ? [-0.42, 0.42] : [0.42]) {
+        this.b.pole(M, ...at(o, 7.9), 0.23, 0.86, 0xb9bbb7, 0.23, 12);
+        this.b.pole(M, ...at(o, 8.76), 0.2, 0.05, 0x9da09d, 0.05, 12);
+      }
+      this.b.beam(M, at(-0.6, 7.86), at(0.6, 7.86), 0.09, 0x8f9291);
+    }
+    this.b.limb(this.m.paint, at(0, 0.35), at(0, 1.55), 0.18, 0.176, 0xe2b21c, 10, 1, false);
+    for (const h of [0.45, 0.85, 1.25]) this.b.limb(this.m.paint, at(0, h), at(0, h + 0.17), 0.183, 0.182, 0x2a2a28, 10, 1, false);
+    if (r() < 0.4) {
+      const [t, bg, fg] = [['医院', '#fff', '#1f6fae'], ['質店', '#f2c230', '#222'], ['塾', '#1f5fae', '#fff'], ['接骨院', '#2f7d4f', '#fff']][(r() * 4) | 0];
+      for (const f of [-1, 1]) this.plate(t, bg, fg, ...at(0, 2.6, f * 0.185), yaw + (f > 0 ? 0 : Math.PI), 0.36, 1.1, true);
+    }
+    for (let i = 0; i < 8; i++) this.b.beam(M, at(i % 2 ? 0.12 : -0.12, 2.2 + i * 0.42), at(i % 2 ? 0.3 : -0.3, 2.2 + i * 0.42), 0.022, 0x8b8e8d, false);
   }
 
   wires(a: [number, number], c: [number, number], yaw: number) {
     const cs = Math.cos(yaw);
     const sn = Math.sin(yaw);
-    for (const [o, h] of [[-0.7, 9], [0.7, 9], [0, 8.2], [0.1, 6.4]] as const) {
+    const set: [number, number, number][] = getQuality() === 'low'
+      ? [[-0.85, 10.8, 0.03], [0.85, 10.8, 0.03], [0, 6.6, 0.05]]
+      : [[-0.87, 10.8, 0.024], [0.32, 10.8, 0.024], [0.87, 10.8, 0.024], [-0.7, 9.9, 0.028], [0.72, 9.9, 0.028], [0.2, 7.2, 0.045], [-0.2, 6.6, 0.06], [-0.16, 6.35, 0.04], [0.22, 6.1, 0.035]];
+    for (const [o, h, w] of set) {
       let prev: P3 | null = null;
-      for (let i = 0; i <= 4; i++) {
-        const t = i / 4;
+      const sag = 0.55 + ((o * 7.3 + h) % 1) * 0.35;
+      for (let i = 0; i <= 5; i++) {
+        const t = i / 5;
         const x = a[0] + (c[0] - a[0]) * t + o * cs;
         const z = a[1] + (c[1] - a[1]) * t - o * sn;
         const y0 = this.h(a[0], a[1]) * (1 - t) + this.h(c[0], c[1]) * t;
-        const cur: P3 = [x, y0 + h - 0.7 * 4 * t * (1 - t), z];
-        if (prev) this.b.beam(this.m.solid, prev, cur, 0.035, 0x2c2e30, false);
+        const cur: P3 = [x, y0 + h - sag * 4 * t * (1 - t), z];
+        if (prev) this.b.limb(this.m.solid, prev, cur, w / 2, w / 2, 0x2a2c2e, 3, 1, false);
         prev = cur;
       }
     }
@@ -261,11 +515,16 @@ export class Kit {
     const y = this.h(x, z);
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
-    this.b.pole(this.m.solid, x, y, z, 0.09, h, 0x8f9598, 0.06);
-    this.b.beam(this.m.solid, [x, y + h, z], [x + reach * c, y + h + 0.25, z - reach * s], 0.07, 0x8f9598);
-    const lx = x + reach * c;
-    const lz = z - reach * s;
-    this.b.box(this.m.solid, lx, y + h + 0.16, lz, 0.6, 0.12, 0.25, { rot: yaw, color: 0xd8dbdc, bottom: true });
+    const M = this.m.metal;
+    const col = 0x8b9294;
+    this.b.pole(M, x, y, z, 0.13, 0.5, col, 0.12, 10);
+    this.b.limb(M, [x, y + 0.5, z], [x, y + h - 0.5, z], 0.095, 0.065, col, 10);
+    const at = (o: number, v: number): P3 => [x + o * c, y + v, z - o * s];
+    this.b.limb(M, at(0, h - 0.5), at(reach * 0.22, h + 0.02), 0.062, 0.05, col, 8);
+    this.b.limb(M, at(reach * 0.22, h + 0.02), at(reach * 0.75, h + 0.22), 0.05, 0.042, col, 8);
+    const [lx, , lz] = at(reach, 0);
+    this.b.box(M, lx, y + h + 0.17, lz, 0.72, 0.09, 0.28, { rot: yaw, color: 0xc3c7c8, bottom: true });
+    this.b.box(this.m.glow, lx, y + h + 0.155, lz, 0.52, 0.016, 0.2, { rot: yaw, color: 0xe9ebe6, bottom: true, cast: false });
     lamps.push([lx, y + h + 0.14, lz]);
   }
 }
@@ -416,46 +675,4 @@ const faces: Record<SignKind, Face> = {
 };
 const signFace = (k: SignKind) => faces[k];
 
-/** 建物。窓の模様は約3mごとに並ぶ */
-export function building(k: Kit, x: number, z: number, w: number, d: number, floors: number, seed: number, rot = 0) {
-  const r = rng(seed);
-  const y = k.h(x, z);
-  const h = floors * 3 + 0.6;
-  const kind = floors >= 5 ? (r() < 0.55 ? 'office' : 'flat') : floors >= 3 ? 'flat' : 'house';
-  const palette = {
-    office: [0x9da5a9, 0xb9b4a8, 0x7f8a92, 0xc9c6bd],
-    flat: [0xd9d2c3, 0xc7b8a3, 0xe3ded2, 0xb79f8a, 0xcfd2d0],
-    house: [0xe4dccb, 0xcdbfa9, 0xd6d8d4, 0xb8a58f],
-  }[kind];
-  const color = palette[(r() * palette.length) | 0];
-  k.b.box(k.m.facade(kind, (r() * 2) | 0), x, y, z, w, h, d, { rot, wallUv: 3.2, top: false, color });
-  const roof = kind === 'house' ? [0x4a4e57, 0x5d4a42, 0x3f4a4a][(r() * 3) | 0] : 0x8c8d8a;
-  if (kind === 'house' && floors <= 2) {
-    // 切妻屋根
-    const c = Math.cos(rot);
-    const s = Math.sin(rot);
-    const o = 0.4;
-    const hw = w / 2 + o;
-    const hd = d / 2 + o;
-    const rh = Math.min(w, d) * 0.28;
-    const at = (lx: number, ly: number, lz: number): P3 => [x + lx * c + lz * s, y + h + ly, z - lx * s + lz * c];
-    const S = k.m.solid;
-    k.b.poly(S, [at(-hw, 0, hd), at(hw, 0, hd), at(hw, rh, 0), at(-hw, rh, 0)], { color: roof, cast: true });
-    k.b.poly(S, [at(hw, 0, -hd), at(-hw, 0, -hd), at(-hw, rh, 0), at(hw, rh, 0)], { color: roof, cast: true });
-    k.b.poly(S, [at(hw - o, 0, hd), at(hw - o, 0, -hd), at(hw - o, rh, 0)], { color: 0xd8d0c0, cast: true });
-    k.b.poly(S, [at(-hw + o, 0, -hd), at(-hw + o, 0, hd), at(-hw + o, rh, 0)], { color: 0xd8d0c0, cast: true });
-    k.b.poly(S, [at(-hw, 0, -hd), at(hw, 0, -hd), at(hw, 0, hd), at(-hw, 0, hd)], { color: 0x8a8378 });
-  } else {
-    k.b.box(k.m.solid, x, y + h, z, w + 0.3, 0.5, d + 0.3, { rot, color: roof, bottom: true });
-    if (floors >= 4) k.b.box(k.m.solid, x + (r() - 0.5) * w * 0.4, y + h + 0.5, z + (r() - 0.5) * d * 0.3, 2.8, 2.2, 2.4, { rot, color: 0xa7a8a4 });
-  }
-}
-
-const mix = (a: number, b: number, t: number) => {
-  const f = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t) << s;
-  return f(16) | f(8) | f(0);
-};
-const scaleColor = (c: number, k: number) => {
-  const f = (s: number) => Math.min(255, Math.round(((c >> s) & 255) * k)) << s;
-  return f(16) | f(8) | f(0);
-};
+export { building } from './buildings';
