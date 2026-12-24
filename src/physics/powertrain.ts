@@ -108,7 +108,7 @@ export class Powertrain {
     }
     const v = w * r * dir;
     const peak = this.peakTorque(this.rpm) * (dir < 0 ? 0.55 : 1);
-    const t = this.throttle ** 1.25;
+    const t = this.throttle ** 1.05;
     let torque = t * peak * this.tcs;
     // クリープ：トルコン車と同じように、ブレーキを離すとゆっくり動き出す
     const creep = clamp((1.95 - v) * 22, 0, 26) * (1 - clamp(brake * 3, 0, 1));
@@ -145,8 +145,8 @@ export class Powertrain {
     const friction = engine.kind === 'diesel' ? 22 + rpm * 0.012 : (0.075 * Math.max(...engine.curve.map((c) => c[1]))) + rpm * 0.0032;
     let te = 0;
     if (this.engine === 'on') {
-      const t = this.throttle ** 1.15 * this.tcs;
-      const open = 1 - (1 - t) ** 1.5;
+      const t = this.throttle * this.tcs;
+      const open = 1 - (1 - t) ** 2.1;
       // 少しでも踏めば、エンジン自体の抵抗を打ち消すだけの力がすぐに出る
       const drag = friction * clamp(1 - t / 0.05, 0, 1);
       te = open * wide - drag;

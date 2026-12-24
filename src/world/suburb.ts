@@ -281,7 +281,7 @@ export function buildSuburb(m: Materials): World {
   ];
   const local = Road.from('local', spline(ctrl, true), true, 3.9, 3.9, 17);
   for (const q of local.nodes) q.h = terrain(q.x, q.z);
-  local.smoothHeights(45, 3);
+  local.smoothHeights(58, 3);
   map.add(hwy);
   map.add(local);
 
