@@ -2,13 +2,19 @@ import './style.css';
 import { Sound } from './audio';
 import { Controls, type Action } from './input/controls';
 import type { Gear } from './physics/powertrain';
+import { LESSONS, lessonAt } from './lessons';
 import { AutoQuality, guessQuality } from './quality';
+import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
 import { loadSettings, saveSettings } from './settings';
 import { h } from './ui/dom';
 import { Hud, type Step } from './ui/hud';
-import { Menu, type Change } from './ui/menu';
+import type { Change } from './ui/form';
+import { Menu } from './ui/menu';
+import { Pause } from './ui/pause';
+import { Result } from './ui/result';
 import { TouchPad } from './ui/touch';
+import { Adviser, type StallPose } from './world/stall';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const ui = document.querySelector<HTMLElement>('#ui')!;
@@ -23,8 +29,15 @@ function begin() {
   let quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
 
   let running = false; // 運転中
-  let started = false; // 一度でも運転をはじめた
+  let stage: 'start' | 'drive' | 'pause' | 'result' = 'start';
   let guided = false; // 発進までの案内が終わった
+  let log = new DriveLog();
+  let aim: StallPose | null = null; // バックで入れようとしている枠
+  const adviser = new Adviser();
+  let parkedT = 0;
+  let reviewed = false; // いま止めている枠のふりかえりを、もう見せた
+  let shownAt: StallPose | null = null;
+  const records = new Records();
   let looked = { left: false, right: false };
   let clock = 0;
   let still = 0;
@@ -38,9 +51,11 @@ function begin() {
 
   const hud = new Hud(controls, (id) => act(id as Action));
   const pad = new TouchPad(controls, () => session.vehicle);
-  const menu = new Menu(s, { change, start, restart, fullscreen }, coarse);
+  const menu = new Menu(s, { change, start, fullscreen, closeSettings, done: (p, spot) => !!records.get(p, spot) }, coarse);
+  const paused = new Pause(s, { change, resume, restart, lessons, settings });
+  const result = new Result({ again: restart, next: nextLesson, lessons, resume });
   const loading = h('div', { class: 'loading first', role: 'status' }, '読み込んでいます');
-  ui.append(hud.root, pad.root, menu.root, loading);
+  ui.append(hud.root, pad.root, menu.root, paused.root, result.root, loading);
   document.body.dataset.off = '';
 
   // ---- 読み込み ----
@@ -62,8 +77,11 @@ function begin() {
 
   function cold() {
     // 車を降りた状態に戻す
-    started = false;
     guided = false;
+    log = new DriveLog();
+    aim = null;
+    adviser.clear();
+    reviewed = false;
     looked = { left: false, right: false };
     controls.belt = s.ready;
     controls.blinker = 0;
@@ -76,8 +94,6 @@ function begin() {
     v.autoCenter = s.autoCenter;
     v.electronicAids = s.aids;
     sound.setCar(v.spec);
-    menu.setSpawns(session.world.spawns);
-    menu.show(!running, false);
   }
 
   function change(kind: Change) {
@@ -87,7 +103,7 @@ function begin() {
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
       void busy(() => { session.setQuality(quality.level); session.loadWorld(s, true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
-    else if (kind === 'spawn') { session.loadCar(s); cold(); }
+    else if (kind === 'spawn') { session.loadCar(s); cold(); layout(); }
     else if (kind === 'mood') session.loadMood(s);
     else if (kind === 'traffic') session.loadTraffic(s);
     else if (kind === 'mirror') session.applyMirrors(s);
@@ -98,40 +114,96 @@ function begin() {
     mirrorsOn = s.sideMirrors;
   }
 
-  // ---- 運転の開始と中断 ----
+  // ---- 画面の切り替え ----
+  const lesson = () => lessonAt(s.place, s.spawn);
+
+  /** 練習をえらぶ画面・運転・中断・ふりかえりのどれか1つを出す */
+  function go(to: typeof stage) {
+    const was = stage;
+    stage = to;
+    running = to === 'drive';
+    controls.enabled = running;
+    if (!running) {
+      controls.releaseAll();
+      pad.release();
+    }
+    sound.mute(!running);
+    session.mode = to === 'start' ? 'menu' : to === 'result' ? 'result' : view;
+    if (running) delete document.body.dataset.off;
+    else document.body.dataset.off = '';
+    hud.toggleTools(false);
+    if (to !== 'start' || was !== 'start') menu.show(to === 'start');
+    paused.show(to === 'pause', lesson().name);
+    if (to !== 'result') result.hide();
+    layout();
+    if (running) {
+      canvas.tabIndex = -1;
+      canvas.focus({ preventScroll: true });
+    }
+  }
+
   function start() {
     sound.start(s.volume);
     sound.setCar(session.vehicle.spec);
-    sound.mute(false);
-    if (!started) cold();
-    started = running = true;
-    session.mode = view;
-    controls.enabled = true;
-    delete document.body.dataset.off;
-    menu.show(false, false);
-    layout();
-    canvas.tabIndex = -1;
-    canvas.focus({ preventScroll: true });
+    cold();
+    go('drive');
+  }
+
+  function resume() {
+    if (stage === 'result') {
+      log = new DriveLog();
+      session.contacts = 0;
+    }
+    go('drive');
   }
 
   function pause() {
     if (!running) return;
-    running = false;
-    controls.enabled = false;
-    controls.releaseAll();
-    pad.release();
-    sound.mute(true);
-    session.mode = 'menu';
-    document.body.dataset.off = '';
-    menu.show(true, true);
-    layout();
+    go('pause');
     saveSettings(s);
   }
 
   function restart() {
     session.loadCar(s);
-    cold();
     start();
+  }
+
+  /** いまの運転を終えて、練習をえらぶ画面へ */
+  function lessons() {
+    session.loadCar(s);
+    cold();
+    go('start');
+  }
+
+  function nextLesson() {
+    s.spawn++;
+    saveSettings(s);
+    restart();
+  }
+
+  function settings() {
+    paused.show(false);
+    menu.settings();
+    layout();
+  }
+
+  function closeSettings() {
+    menu.show(false);
+    paused.show(true, lesson().name);
+    layout();
+  }
+
+  /** 枠に止め終えたときの、ふりかえり */
+  function review(p: StallPose) {
+    const l = lesson();
+    const r = makeReview(log, p, session.contacts, records.get(s.place, l.spot), touch);
+    records.set(s.place, l.spot, r.past);
+    reviewed = true;
+    shownAt = p;
+    session.focus = { stall: p.stall, yaw: p.stall.yaw + (p.flip < 0 ? Math.PI : 0), span: 12 };
+    const after = LESSONS[s.place][s.spawn + 1];
+    result.show(l, after?.park ? after : null, r, p);
+    go('result');
   }
 
   /** 運転を続けたまま、出発位置に戻る */
@@ -141,6 +213,10 @@ function begin() {
     p.selectGear('P');
     session.vehicle.input.parkingBrake = true;
     controls.blinker = 0;
+    log = new DriveLog();
+    aim = null;
+    adviser.clear();
+    reviewed = false;
     hud.say('出発位置に戻りました');
   }
 
@@ -155,7 +231,8 @@ function begin() {
   function act(a: Action) {
     if (a === 'menu') {
       if (running) pause();
-      else if (started) start();
+      else if (menu.back()) return;
+      else if (stage === 'pause' || stage === 'result') resume();
       return;
     }
     if (!running) return;
@@ -205,6 +282,7 @@ function begin() {
         layout();
         break;
       case 'reset': backToStart(); break;
+      case 'tools': hud.toggleTools(); break;
       default: {
         const why = v.tryShift(a as Gear);
         if (why) {
@@ -224,6 +302,7 @@ function begin() {
   canvas.addEventListener('pointerdown', (e) => {
     if (!running) return;
     e.preventDefault();
+    hud.toggleTools(false);
     canvas.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
   });
@@ -259,14 +338,19 @@ function begin() {
     document.body.dataset.device = controls.device;
     session.resize(W, H, quality.ratio);
     const tall = H > W;
-    const wide = matchMedia('(max-width: 560px) and (orientation: portrait)').matches;
-    session.menuShift = wide ? [0, 0.33] : [-Math.min(0.32, 240 / W), 0];
+    session.menuShift = clear(W, H);
+    if (stage === 'result' && session.focus) {
+      // 枠と車が、隠れていない高さの中におさまるようにする
+      const top = result.side.getBoundingClientRect().top;
+      session.focus.span = Math.max(session.focus.stall.length, session.vehicle.spec.length) * Math.max(2.3, (1.8 * H) / (top || H));
+    }
     session.raise = touch ? (tall ? 0.13 : 0.07) : 0;
     const cs = getComputedStyle(probe);
     const [st, sr, sl] = [cs.paddingTop, cs.paddingRight, cs.paddingLeft].map(parseFloat);
     const panels: Panel[] = [];
     let bottom = 0;
-    if (running && view === 'cockpit' && mirrorsOn) {
+    const live = running || stage === 'pause';
+    if (live && view === 'cockpit' && mirrorsOn) {
       const truck = session.vehicle.spec.body.style === 'truck';
       const m = touch ? 8 : 12;
       let w = touch ? (tall ? W * 0.31 : Math.min(170, W * 0.19)) : Math.max(150, Math.min(290, W * 0.19));
@@ -279,18 +363,32 @@ function begin() {
       bottom = m + hh;
     }
     let bk = 0;
-    if (running && session.vehicle.power.gear === 'R' && session.vehicle.power.engine !== 'off' && (touch || view !== 'cockpit' || W < 1000 || H < 600)) {
+    if (live && session.vehicle.power.gear === 'R' && session.vehicle.power.engine !== 'off' && (touch || view !== 'cockpit' || W < 1000 || H < 600)) {
       const w = touch ? (tall ? W * 0.62 : Math.min(260, W * 0.31)) : Math.min(380, W * 0.3);
       const hh = (w * 187) / 320;
       const y = st + (touch ? (tall ? Math.max(bottom + 66, 74) : 60) : 12);
       panels.push({ key: 'back', x: (W - w) / 2, y, w, h: hh });
-      // 横向きのスマホでは下に余白がないので、案内は映像の上端（空の部分）に重ねる
-      bk = touch && !tall ? y + 4 - st : y + hh + 8 - st;
+      bk = y + hh + 8 - st;
     }
     session.panels = panels;
     hud.place(panels);
-    document.body.style.setProperty('--mh', `${bottom}px`);
+    const css = document.body.style;
+    css.setProperty('--mh', `${bottom}px`);
+    css.setProperty('--mw', `${panels[0]?.key === 'left' ? panels[0].x - sl + panels[0].w : 0}px`);
+    css.setProperty('--bk', `${bk + st}px`);
     hud.root.querySelector<HTMLElement>('.top')!.style.top = bk ? `${bk + st}px` : '';
+  }
+  /** 画面の部品に隠れない所の中心へ、景色を寄せる量（画面に対する割合） */
+  function clear(W: number, H: number): [number, number] {
+    const side = stage === 'result' ? result.side : menu.side;
+    if (stage === 'drive' || stage === 'pause') return [0, 0];
+    const b = side.getBoundingClientRect();
+    if (!b.width) return [0, 0];
+    if (b.width > W * 0.9) {
+      const top = stage === 'start' ? menu.board.getBoundingClientRect().bottom : 0;
+      return [0, 0.5 - (top + b.top) / 2 / H];
+    }
+    return [0.5 - (b.left > W / 2 ? b.left / 2 : (b.right + W) / 2) / W, 0];
   }
   new ResizeObserver(layout).observe(canvas);
 
@@ -301,26 +399,46 @@ function begin() {
     if (!s.guide || guided) return null;
     const ev = p.isEv;
     const k = Math.abs(v.kmh);
-    const steps: [boolean, string, string, Step['tool']?][] = [
-      [controls.belt, 'シートベルトを締める', 'B', 'belt'],
-      [p.engine === 'on' || controls.brake > 0.08, 'ブレーキを踏む', 'S', 'brake'],
-      [p.engine === 'on', `ブレーキを踏んだまま、${ev ? 'システム' : 'エンジン'}を始動する`, 'I', 'engine'],
+    const foot = controls.brake > 0.08 ? 'ブレーキは踏んだままです。' : '先にブレーキを踏みます。';
+    const tap = touch && controls.brake > 0.08 ? 'ここを押しても動かせます。' : '';
+    const steps: [boolean, string, string, string, Step['tool']?][] = [
+      [controls.belt, 'シートベルトを締める', touch ? 'ここを押すと締まります。' : 'エンジンをかける前に締めておきます。', 'B', 'belt'],
+      [p.engine === 'on' || controls.brake > 0.08, 'ブレーキを踏む', touch ? '右下の広いペダルを、押したままにします。' : '踏んでいないと、始動できません。', 'S', 'brake'],
+      [p.engine === 'on', `${ev ? 'システム' : 'エンジン'}を始動する`, `${foot}${tap}`, 'I', 'engine'],
     ];
-    if (session.env.night > 0.3) steps.push([controls.lights >= 2, 'ヘッドライトをローにする', 'L', 'light']);
-    if (session.env.wet) steps.push([controls.wiper > 0, 'ワイパーを動かす', 'O', 'wiper']);
+    if (session.env.night > 0.3) steps.push([controls.lights >= 2, 'ヘッドライトをローにする', `自分が見えるだけでなく、相手からも見えるようになります。`, 'L', 'light']);
+    if (session.env.wet) steps.push([controls.wiper > 0, 'ワイパーを動かす', '前が見えるようにしてから出発します。', 'O', 'wiper']);
     steps.push(
-      [p.gear === 'D' || p.gear === 'R', 'ブレーキを踏んだまま、シフトをDに入れる', '4', 'D'],
-      [!v.input.parkingBrake, 'パーキングブレーキを解除する', 'Space', 'parking'],
-      [k > 4 || (looked.left && looked.right), '左右と後方を確認する', 'Z C', 'look'],
-      [k > 4 || controls.blinker !== 0, '出る方向へウインカーを出す', 'Q E', 'blinkR'],
-      [k > 4, 'ブレーキをゆるめて、ゆっくり発進する', 'W'],
+      [p.gear === 'D' || p.gear === 'R', 'シフトを D に入れる', `${foot}${tap}`, '4', 'D'],
+      [!v.input.parkingBrake, 'パーキングブレーキを解除する', `${foot}${tap}`, 'Space', 'parking'],
+      [k > 4 || (looked.left && looked.right), '左右を確かめる', touch ? '左右のミラーを押すと、そちらを見ます。' : 'ミラーに映らない場所があるので、首を動かして見ます。', 'Z C', 'look'],
+      [k > 4 || controls.blinker !== 0, '出る方向へウインカーを出す', 'これから動くことを、まわりの車に知らせます。', 'Q E', 'blink'],
+      [k > 4, 'ゆっくり発進する', touch ? 'ブレーキを離して、アクセルを軽く踏みます。' : 'ブレーキを離すと、車がゆっくり動きだします。', 'W'],
     );
     const i = steps.findIndex((x) => !x[0]);
     if (i < 0) {
       guided = true;
       return null;
     }
-    return { text: steps[i][1], key: steps[i][2], tool: steps[i][3], n: i + 1, of: steps.length };
+    return { text: steps[i][1], why: steps[i][2], key: steps[i][3], tool: steps[i][4], n: i + 1, of: steps.length };
+  }
+
+  /** バックで枠に入れるときの助言 */
+  function parkStep(): Step | null {
+    if (!aim || !s.guide) return null;
+    const say = (text: string, why = ''): Step => ({ text, why: touch ? '' : why, key: '', n: 0, of: 0 });
+    // 縦列駐車は、前の車との間も見ながら決めるので、確かめる場所だけを伝える
+    if (aim.stall.kind === 'parallel') {
+      if (aim.inside && Math.abs(aim.tilt) < 6) return say('枠に入りました', '止まって、シフトを P に入れます。');
+      return say('右前の角を見ながら下がる', '車の前が大きく外へふくらみます。');
+    }
+    const advice = adviser.now;
+    if (!advice) return null;
+    if (advice.state === 'done') return say(touch ? '止まって P に入れる' : 'ブレーキを踏んで止まる', '枠に入りました。止まったら、シフトを P に入れます。');
+    if (advice.state === 'retry') return say('一度前に出て、やり直す', 'このまま下がると、枠からはみ出します。');
+    if (!advice.turn) return Math.abs(session.vehicle.steerAngle) > 0.6 ? say('ハンドルを中央に戻す', '戻しながら、ゆっくり下がります。') : say('まっすぐ下がる', '左右のミラーで、となりとの間を見ます。');
+    const dir = advice.turn > 0 ? '左' : '右';
+    return say(`ハンドルを${dir}${advice.full ? 'いっぱいに' : 'へ半回転'}回す`, '回したら、そのままゆっくり下がります。');
   }
 
   /** うっかりを知らせる */
@@ -379,8 +497,10 @@ function begin() {
       clock += dt;
       controls.update(dt, v);
       const look = controls.look;
-      if (look === 'left' || session.freeYaw > 0.8) looked.left = true;
-      if (look === 'right' || session.freeYaw < -0.8) looked.right = true;
+      const free = session.freeYaw;
+      const seen = look !== 'none' ? look : Math.abs(free) > 2 ? 'back' : free > 0.8 ? 'left' : free < -0.8 ? 'right' : 'none';
+      if (seen === 'left' || seen === 'right') looked[seen] = true;
+      log.update(dt, v.speed, v.power.gear === 'R', seen);
     }
     if (!drag) {
       const k = Math.exp(-dt * 7);
@@ -391,6 +511,7 @@ function begin() {
     session.update(dt, running, {
       lights: controls.lights, blinker: controls.blinker, hazard: controls.hazard, wiper: controls.wiper, belt: controls.belt, look: running ? controls.look : 'none',
     }, `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`);
+    if (stage === 'result' && shownAt) result.place(shownAt, v.spec.length, (x, z) => session.project(x, z));
     if (!running) return;
     sound.update(v, { horn: controls.honking, rain: session.env.wet, inside: view === 'cockpit' });
     if ((controls.device === 'touch') !== touch) layout();
@@ -402,11 +523,20 @@ function begin() {
       hudT = 0.05;
       limit = session.limit();
       hud.update(stepT, session, limit);
-      hud.setStep(nextStep(), touch);
+      aim = v.power.gear === 'R' && v.power.engine !== 'off' ? session.aimStall() : null;
+      if (aim) adviser.update(stepT, aim, v.spec, v.steerAngle, v.limits.ratio, v.limits.maxWheelAngle);
+      else adviser.clear();
+      if (aim && log.moved > 1) guided = true;
+      hud.setStep(nextStep() ?? parkStep(), touch, looked);
+      hud.setPark(aim, session);
       still = Math.abs(v.kmh) < 0.3 ? still + stepT : 0;
       const parked = still > 0.6 && (v.power.gear === 'P' || v.power.gear === 'R' || v.input.parkingBrake || controls.brake > 0.1);
-      hud.setStall(parked && guided ? session.measureStall() : null);
+      const at = parked && log.moved > 2 ? session.measureStall() : null;
+      hud.setStall(aim ? null : at, !!lesson().park && !reviewed);
+      if (!still) reviewed = false;
+      parkedT = at?.inside && v.power.gear === 'P' ? parkedT + stepT : 0;
       stepT = 0;
+      if (at && parkedT > 0.7 && lesson().park && !reviewed) review(at);
     }
   }
 

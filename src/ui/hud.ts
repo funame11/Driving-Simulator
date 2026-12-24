@@ -1,40 +1,51 @@
 import type { Controls, Look } from '../input/controls';
 import type { Session } from '../session';
-import type { StallResult } from '../world/stall';
+import type { StallPose, StallResult } from '../world/stall';
 import { h, ICON, svg, text } from './dom';
 
-export type ToolId = 'belt' | 'engine' | 'parking' | 'light' | 'wiper' | 'hazard' | 'horn' | 'view' | 'mirrors' | 'blinkL' | 'blinkR' | 'menu';
-const LIGHTS = ['消灯', '車幅灯', 'ロー', 'ハイ'];
+export type ToolId = 'belt' | 'engine' | 'parking' | 'light' | 'wiper' | 'hazard' | 'horn' | 'view' | 'mirrors' | 'blinkL' | 'blinkR' | 'tools' | 'menu';
+const LIGHTS = ['ライト', '車幅灯', 'ロー', 'ハイ'];
 const WIPER = ['ワイパー', '間欠', '低速', '高速'];
-const KEY: Partial<Record<ToolId, string>> = { belt: 'B', engine: 'I', parking: 'Space', light: 'L', wiper: 'O', hazard: 'H', horn: 'G', view: 'V', blinkL: 'Q', blinkR: 'E', mirrors: 'M' };
+const KEY: Partial<Record<ToolId, string>> = { belt: 'B', engine: 'I', parking: 'Space', light: 'L', wiper: 'O', hazard: 'H', horn: 'G', view: 'V', blinkL: 'Q', blinkR: 'E', mirrors: 'M', tools: 'Tab', menu: 'Esc' };
+const LOOK_KEY = { left: 'Z', right: 'C', back: 'X' };
+const SIDE = { left: '左', right: '右', back: 'うしろ' };
 
 export interface Step {
   text: string;
+  why: string;
   key: string;
-  /** 押すボタン（タッチ操作で目立たせる） */
-  tool?: ToolId | 'D' | 'brake' | 'look';
+  /** 押すもの。案内と一緒に目立たせる */
+  tool?: ToolId | 'D' | 'brake' | 'look' | 'blink';
+  /** 何番目の手順か。of が 0 なら番号のない助言 */
   n: number;
   of: number;
 }
 
-/** 運転中の表示。速度、シフト、案内、ボタン */
+/** 運転中の表示。いま必要なことだけを出し、ほかは「装備」にまとめる */
 export class Hud {
   readonly root: HTMLElement;
   private tool: Partial<Record<ToolId, HTMLButtonElement>> = {};
   private gears: Record<string, HTMLButtonElement> = {};
   private speed = h('b', {}, '0');
-  private sign = h('div', { class: 'limit', 'aria-label': '制限速度' });
+  private sign = h('div', { class: 'limit', role: 'img' });
   private pedalA = h('i');
   private pedalB = h('i');
-  private steerText = h('span', { class: 'turn' });
+  private steerText = h('b');
   private tires: SVGSVGElement;
   private guide = h('div', { class: 'guide', role: 'status' });
   private toast = h('div', { class: 'toast', role: 'status' });
   private stall = h('div', { class: 'stall', role: 'status' });
-  private frames: Record<string, HTMLElement> = {};
+  private top: HTMLElement;
+  private park: ParkPanel;
+  private frames: Record<'left' | 'right' | 'back', HTMLButtonElement>;
+  private caption = { left: h('span'), right: h('span'), back: h('span') };
+  private drawer: HTMLElement;
+  private active = h('span', { class: 'active' });
   private toastT = 0;
   private guideKey = '';
-  private looks: HTMLButtonElement[] = [];
+  private step: Step | null = null;
+  private touch = false;
+  private looked = { left: false, right: false };
 
   constructor(private c: Controls, act: (id: string) => void) {
     const btn = (id: ToolId, label: string, aria = label) => {
@@ -48,17 +59,6 @@ export class Hud {
       this.tool[id] = b;
       return b;
     };
-    const look = (dir: Look, label: string, icon: string, key: string) => {
-      const b = h('button', { class: `look ${dir}`, type: 'button', tabindex: -1 }, svg(icon), h('span', {}, label), h('kbd', {}, key));
-      b.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        b.setPointerCapture(e.pointerId);
-        c.lookButton = dir;
-      });
-      for (const n of ['pointerup', 'pointercancel'] as const) b.addEventListener(n, () => (c.lookButton = 'none'));
-      this.looks.push(b);
-      return b;
-    };
     const shift = h('div', { class: 'shift', role: 'group', 'aria-label': 'シフト' });
     ['P', 'R', 'N', 'D'].forEach((g, i) => {
       const b = h('button', { type: 'button', tabindex: -1 }, g, h('kbd', {}, String(i + 1)));
@@ -70,25 +70,55 @@ export class Hud {
       shift.append(b);
     });
     this.tires = svg(
-      '<rect x="9" y="4" width="22" height="40" rx="7" fill="#4a5258" stroke="none"/><path d="M12.500 17.500c4-2 11-2 15 0l-1.200 5c-4-1-8.600-1-12.600 0Z" fill="#1b1f22" stroke="none"/>'.replace(/(\d)00/g, '$1') +
+      '<rect x="9" y="4" width="22" height="40" rx="7" fill="#66717a" stroke="none"/><path d="M12.5 17.5c4-2 11-2 15 0l-1.2 5c-4-1-8.6-1-12.6 0Z" fill="#15181b" stroke="none"/>' +
       '<g fill="#f3f1ea" stroke="none"><rect class="fl" x="5.5" y="8" width="5" height="10" rx="1.5"/><rect class="fr" x="29.5" y="8" width="5" height="10" rx="1.5"/><rect x="5.5" y="31" width="5" height="10" rx="1.5"/><rect x="29.5" y="31" width="5" height="10" rx="1.5"/></g>', '0 0 40 48');
-    for (const k of ['left', 'right', 'back']) this.frames[k] = h('div', { class: `frame ${k}` }, h('span', {}, { left: '左ミラー', right: '右ミラー', back: 'バックモニター' }[k]!));
+    const mirror = (k: 'left' | 'right' | 'back') => this.looker(h('button', { class: `frame ${k}`, type: 'button', tabindex: -1, 'aria-label': `${SIDE[k]}を見る` }, this.caption[k]), k);
+    this.frames = { left: mirror('left'), right: mirror('right'), back: mirror('back') };
+    this.guide.addEventListener('pointerdown', (e) => {
+      const t = this.step?.tool;
+      if (!t || !this.tappable(t)) return;
+      e.preventDefault();
+      act(t);
+    });
+    this.park = new ParkPanel();
+    this.top = h('div', { class: 'top' }, this.guide, this.toast, this.stall);
+
+    const look = (dir: 'left' | 'right' | 'back', label: string, icon: string) => this.looker(h('button', { class: `look ${dir}`, type: 'button', tabindex: -1 }, svg(icon), h('span', {}, label)), dir);
+    this.drawer = h('div', { class: 'drawer', hidden: true, role: 'group', 'aria-label': '装備' },
+      btn('light', 'ライト'), btn('wiper', 'ワイパー'), btn('hazard', 'ハザード'), btn('horn', 'ホーン'), btn('belt', 'ベルト', 'シートベルト'), btn('engine', '始動', 'エンジンの始動と停止'), btn('parking', '駐車', 'パーキングブレーキ'), btn('view', '視点', '視点の切り替え'));
+    const tools = btn('tools', '装備');
+    tools.setAttribute('aria-expanded', 'false');
+    tools.insertBefore(this.active, tools.lastChild);
 
     this.root = h('div', { class: 'hud' },
       ...Object.values(this.frames),
-      h('div', { class: 'top' }, this.guide, this.toast, this.stall),
+      this.top,
+      this.park.root,
       h('div', { class: 'low' },
-        h('div', { class: 'dash' },
-          h('div', { class: 'speed' }, this.speed, h('span', {}, 'km/h')),
-          this.sign,
-          h('div', { class: 'tires' }, this.tires, this.steerText),
-          h('div', { class: 'bars' }, h('div', { class: 'bar a' }, h('span', {}, 'アクセル'), h('div', {}, this.pedalA)), h('div', { class: 'bar b' }, h('span', {}, 'ブレーキ'), h('div', {}, this.pedalB)))),
+        h('div', { class: 'dash' }, h('div', { class: 'speed' }, this.speed, h('span', {}, 'km/h')), this.sign),
+        h('div', { class: 'tires' }, this.tires, h('span', {}, h('small', {}, 'ハンドル'), this.steerText)),
+        h('div', { class: 'bars' }, h('div', { class: 'bar a' }, h('span', {}, 'アクセル'), h('div', {}, this.pedalA)), h('div', { class: 'bar b' }, h('span', {}, 'ブレーキ'), h('div', {}, this.pedalB))),
         shift,
         h('div', { class: 'blinkers' }, btn('blinkL', '左', '左ウインカー'), btn('blinkR', '右', '右ウインカー'))),
-      h('div', { class: 'looks' }, look('left', '左を見る', ICON.lookL, 'Z'), look('back', 'うしろ', ICON.lookB, 'X'), look('right', '右を見る', ICON.lookR, 'C')),
-      h('div', { class: 'tools' }, btn('belt', 'ベルト', 'シートベルト'), btn('engine', '始動', 'エンジンの始動と停止'), btn('parking', '駐車', 'パーキングブレーキ'), btn('light', '消灯', 'ライト'), btn('wiper', 'ワイパー'), btn('hazard', 'ハザード'), btn('horn', 'ホーン'), btn('view', '視点', '視点の切り替え')),
-      btn('menu', 'メニュー'),
+      h('div', { class: 'corner' }, look('left', '左を見る', ICON.lookL), look('right', '右を見る', ICON.lookR), tools, look('back', 'うしろ', ICON.lookB), btn('menu', '中断', '中断する')),
+      this.drawer,
     );
+  }
+
+  /** 押しているあいだ、その方向を見るボタンにする */
+  private looker(b: HTMLButtonElement, dir: Look) {
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      b.setPointerCapture(e.pointerId);
+      this.c.lookButton = dir;
+    });
+    for (const n of ['pointerup', 'pointercancel'] as const) b.addEventListener(n, () => (this.c.lookButton = 'none'));
+    return b;
+  }
+
+  /** 案内の札を押して済ませられる手順か */
+  private tappable(t: Step['tool']) {
+    return t === 'belt' || t === 'engine' || t === 'parking' || t === 'light' || t === 'wiper' || t === 'D';
   }
 
   say(msg: string, seconds = 2.6) {
@@ -97,22 +127,58 @@ export class Hud {
     this.toastT = seconds;
   }
 
-  setStep(s: Step | null, touch: boolean) {
-    const key = s ? `${s.n}${s.text}${touch}` : '';
-    if (key === this.guideKey) return;
-    this.guideKey = key;
-    this.root.querySelectorAll('.hint').forEach((e) => e.classList.remove('hint'));
-    document.querySelector('.pedal.hint')?.classList.remove('hint');
-    this.guide.classList.toggle('on', !!s);
-    if (!s) return;
-    this.guide.replaceChildren(h('span', { class: 'n' }, `${s.n}/${s.of}`), h('span', { class: 't' }, s.text), ...(touch ? [] : s.key.split(' ').map((k) => h('kbd', {}, k))));
-    if (s.tool === 'brake') document.querySelector('.pedal.brake')?.classList.add('hint');
-    else if (s.tool === 'D') this.gears.D.classList.add('hint');
-    else if (s.tool === 'look') this.looks.forEach((b) => b.classList.add('hint'));
-    else if (s.tool) this.tool[s.tool]?.classList.add('hint');
+  /** 「装備」を開け閉めする */
+  toggleTools(on = this.drawer.hidden === true) {
+    this.drawer.hidden = !on;
+    this.tool.tools!.setAttribute('aria-expanded', String(on));
   }
 
-  setStall(r: StallResult | null) {
+  setStep(s: Step | null, touch: boolean, looked = this.looked) {
+    this.step = s;
+    const key = s ? `${s.n}${s.text}${s.why}${touch}${s.tool === 'look' ? `${looked.left}${looked.right}` : ''}` : `${touch}`;
+    if (key === this.guideKey) return;
+    this.guideKey = key;
+    this.touch = touch;
+    this.looked = { ...looked };
+    this.root.querySelectorAll('.hint').forEach((e) => e.classList.remove('hint'));
+    document.querySelector('.pedal.hint')?.classList.remove('hint');
+    this.captions(s?.tool === 'look');
+    this.guide.classList.toggle('on', !!s);
+    if (!s) return;
+    const tap = this.tappable(s.tool);
+    this.guide.classList.toggle('tap', tap);
+    const keys = touch || s.tool === 'look' ? [] : s.key.split(' ').filter(Boolean);
+    this.guide.replaceChildren(
+      ...(s.of ? [h('div', { class: 'dots', role: 'img', 'aria-label': `手順 ${s.n}/${s.of}` }, ...Array.from({ length: s.of }, (_, i) => h('i', { class: i < s.n ? 'on' : null })))] : []),
+      h('div', { class: 't' }, h('b', {}, s.text), ...keys.map((k) => h('kbd', {}, k))),
+      ...(s.why ? [h('p', {}, s.why)] : []),
+      ...(s.tool === 'look' && (!touch || this.frames.left.hidden) ? [h('div', { class: 'chips' }, ...(['left', 'right'] as const).map((k) => (looked[k] ? h('span', { class: 'ok' }, svg(ICON.check), SIDE[k]) : h('span', {}, SIDE[k], touch ? null : h('kbd', {}, LOOK_KEY[k])))))] : []),
+    );
+    if (s.tool === 'brake') document.querySelector('.pedal.brake')?.classList.add('hint');
+    else if (s.tool === 'D') this.gears.D.classList.add('hint');
+    else if (s.tool === 'blink') for (const k of ['blinkL', 'blinkR'] as const) this.tool[k]!.classList.add('hint');
+    else if (s.tool === 'look') {
+      for (const k of ['left', 'right'] as const) if (!looked[k]) {
+        this.frames[k].classList.add('hint');
+        this.root.querySelector(`.look.${k}`)!.classList.add('hint');
+      }
+    } else if (s.tool) this.tool[s.tool]?.classList.add('hint');
+  }
+
+  /** ミラーの下に出す言葉 */
+  private captions(asking: boolean) {
+    for (const k of ['left', 'right'] as const) {
+      const done = asking && this.looked[k];
+      this.frames[k].classList.toggle('done', done);
+      this.caption[k].replaceChildren(...(done ? [svg(ICON.check), `${SIDE[k]}を確認しました`]
+        : asking ? [`${SIDE[k]}を見る`, ...(this.touch ? [] : [h('kbd', {}, LOOK_KEY[k])])]
+          : [this.touch ? `${SIDE[k]}を見る` : `${SIDE[k]}ミラー`]));
+    }
+    text(this.caption.back, this.touch ? 'うしろを見る' : 'バックモニター');
+  }
+
+  /** 止まったときの、枠に対する位置。review: P に入れるとふりかえりが出る */
+  setStall(r: StallResult | null, review = false) {
     this.stall.classList.toggle('on', !!r);
     if (!r) return;
     const cm = (v: number) => `${Math.round(v * 100)} cm`;
@@ -121,7 +187,14 @@ export class Hud {
       h('b', {}, r.inside ? '枠の中に止まっています' : '枠からはみ出しています'),
       h('span', {}, `左のすき間 ${cm(r.left)}`), h('span', {}, `右のすき間 ${cm(r.right)}`),
       h('span', {}, t < 0.5 ? '傾き ほぼなし' : `傾き ${r.tilt > 0 ? '左' : '右'}へ ${t.toFixed(1)}°`),
+      ...(review && r.inside ? [h('em', {}, 'シフトをPに入れると、ふりかえりが出ます')] : []),
     );
+  }
+
+  /** バックで入れようとしている枠の、真上からの図と数字 */
+  setPark(p: StallPose | null, s: Session) {
+    this.root.classList.toggle('parking', !!p);
+    this.park.set(p, s);
   }
 
   /** ミラーの枠を、描画した位置に合わせる */
@@ -131,6 +204,8 @@ export class Hud {
       e.hidden = !p;
       if (p) Object.assign(e.style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` });
     }
+    this.root.classList.toggle('nomirror', this.frames.left.hidden === true);
+    this.guideKey = '';
   }
 
   update(dt: number, s: Session, limit: number | null) {
@@ -140,12 +215,15 @@ export class Hud {
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) this.toast.classList.remove('on');
     text(this.speed, String(Math.round(Math.abs(v.kmh))));
     this.sign.hidden = !limit;
-    if (limit) text(this.sign, String(limit));
+    if (limit && this.sign.textContent !== String(limit)) {
+      this.sign.textContent = String(limit);
+      this.sign.setAttribute('aria-label', `制限速度 ${limit} km/h`);
+    }
     for (const g in this.gears) this.gears[g].classList.toggle('on', p.gear === g);
     this.pedalA.style.transform = `scaleX(${c.throttle.toFixed(2)})`;
     this.pedalB.style.transform = `scaleX(${c.brake.toFixed(2)})`;
     const deg = Math.round((v.steerAngle * 180) / Math.PI / 5) * 5;
-    text(this.steerText, deg === 0 ? '中央' : `${deg > 0 ? '左' : '右'}${Math.abs(deg)}°`);
+    text(this.steerText, deg === 0 ? 'まっすぐ' : `${deg > 0 ? '左' : '右'}へ ${Math.abs(deg)}°`);
     const road = ((-v.steerAngle / v.limits.ratio) * 180) / Math.PI;
     for (const [k, x] of [['.fl', 8], ['.fr', 32]] as const) this.tires.querySelector(k)!.setAttribute('transform', `rotate(${road.toFixed(1)} ${x} 13)`);
     const set = (id: ToolId, on: boolean, cls = 'on') => this.tool[id]!.classList.toggle(cls, on);
@@ -159,8 +237,86 @@ export class Hud {
     set('blinkR', c.blinker > 0 || c.hazard);
     set('blinkL', s.blinkOn && (c.blinker < 0 || c.hazard), 'lit');
     set('blinkR', s.blinkOn && (c.blinker > 0 || c.hazard), 'lit');
-    text(this.tool.light!.children[1], c.lights ? LIGHTS[c.lights] : 'ライト');
+    text(this.tool.light!.children[1], LIGHTS[c.lights]);
     text(this.tool.wiper!.children[1], WIPER[c.wiper]);
     text(this.tool.engine!.children[1], p.engine === 'off' ? '始動' : '停止');
+    // 閉じていても、使っている装備が分かるようにする
+    const using = (['parking', 'light', 'wiper', 'hazard'] as const).filter((k) => ({ parking: v.input.parkingBrake, light: c.lights > 0, wiper: c.wiper > 0, hazard: c.hazard })[k]);
+    if (this.active.dataset.k !== using.join()) {
+      this.active.dataset.k = using.join();
+      this.active.replaceChildren(...using.map((k) => {
+        const i = svg(ICON[k]);
+        i.classList.add(k);
+        return i;
+      }));
+    }
+  }
+}
+
+/** 1m を何 px で描くか */
+const PX = 24;
+const CX = 118;
+const CY = 176;
+
+/** 真上からの図。枠を固定して、車のほうを動かす */
+class ParkPanel {
+  readonly root: HTMLElement;
+  private fig: SVGSVGElement;
+  private num: Record<'remain' | 'tilt' | 'left' | 'right', HTMLElement> = { remain: h('dd'), tilt: h('dd'), left: h('dd'), right: h('dd') };
+  private drawn = '';
+
+  constructor() {
+    this.fig = svg('<path class="lot"/><g class="me"><path class="way"/><rect class="body"/><path class="glass"/></g>', '0 0 236 262');
+    const row = (label: string, k: 'remain' | 'tilt' | 'left' | 'right') => h('div', {}, h('dt', {}, label, k === 'left' || k === 'right' ? h('span', {}, 'のすき間') : null), this.num[k]);
+    this.root = h('div', { class: 'park' }, this.fig, h('dl', {}, row('枠の奥まで', 'remain'), row('傾き', 'tilt'), row('左', 'left'), row('右', 'right')));
+  }
+
+  set(p: StallPose | null, s: Session) {
+    if (!p) return;
+    const v = s.vehicle;
+    const { spec } = v;
+    const f = (n: number) => n.toFixed(1);
+    const [stall, me] = Array.from(this.fig.children);
+    const [way, body, glass] = Array.from(me.children);
+    const id = `${spec.id}${p.stall.x},${p.stall.z}`;
+    if (this.drawn !== id) {
+      this.drawn = id;
+      const w = (p.stall.width / 2) * PX;
+      const l = (p.stall.length / 2) * PX;
+      stall.setAttribute('d', `M${f(CX - w)} ${f(CY - l)}V${f(CY + l)}H${f(CX + w)}V${f(CY - l)}`);
+      const W = spec.width * PX;
+      const L = spec.length * PX;
+      for (const [k, n] of Object.entries({ x: -W / 2, y: -L / 2, width: W, height: L, rx: 0.4 * PX })) body.setAttribute(k, f(n));
+      glass.setAttribute('d', `M${f(-W * 0.4)} ${f(-L * 0.2)}Q0 ${f(-L * 0.3)} ${f(W * 0.4)} ${f(-L * 0.2)}L${f(W * 0.34)} ${f(-L * 0.06)}H${f(-W * 0.34)}Z`);
+    }
+    me.setAttribute('transform', `translate(${f(CX + p.off * PX)} ${f(CY - p.along * PX)}) rotate(${f(-p.tilt)})`);
+    // このままのハンドルで下がったときに、うしろの角が通る線
+    const road = v.steerAngle / v.limits.ratio;
+    const axle = spec.wheelbase + spec.frontOverhang - spec.length / 2;
+    const back = spec.length / 2 - axle;
+    const side = (d: number) => {
+      let [x, y, a, out] = [0, axle, 0, ''];
+      for (let i = 0; i <= 12; i++) {
+        const X = x + Math.cos(a) * d * (spec.width / 2) + Math.sin(a) * back;
+        const Y = y - Math.sin(a) * d * (spec.width / 2) + Math.cos(a) * back;
+        out += `${i ? 'L' : 'M'}${f(X * PX)} ${f(Y * PX)}`;
+        x += Math.sin(a) * 0.3;
+        y += Math.cos(a) * 0.3;
+        a -= (Math.tan(road) / spec.wheelbase) * 0.3;
+      }
+      return out;
+    };
+    way.setAttribute('d', side(-1) + side(1));
+
+    const t = Math.round(Math.abs(p.tilt));
+    text(this.num.remain, `${Math.max(0, p.remain).toFixed(1)} m`);
+    text(this.num.tilt, t ? `${p.tilt > 0 ? '左' : '右'}へ ${t}°` : 'なし');
+    this.num.tilt.classList.toggle('warn', t >= 3);
+    for (const k of ['left', 'right'] as const) {
+      // 車のうしろが枠にかかるまでは、すき間とは言えないので出さない
+      const c = p.remain < p.stall.length ? Math.round(p[k] * 100) : null;
+      text(this.num[k], c === null ? '−' : c >= 0 ? `${c} cm` : 'はみ出し');
+      this.num[k].classList.toggle('warn', c !== null && c < 15);
+    }
   }
 }
