@@ -1,6 +1,6 @@
 import {
-  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, ShaderChunk, SRGBColorSpace, Texture, Vector2,
-  type Material, type Side, type WebGLProgramParametersWithUniforms,
+  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, ShaderChunk, SRGBColorSpace, Texture, Vector2, Material,
+  type Side, type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { photo } from '../assets';
 
@@ -546,6 +546,49 @@ export class Materials {
   }
 
   /** 航空写真を色のもとにした地面。近くでは、草か土かに合わせて細かい模様を足す */
+  /** 遠くで見せる、建物の写真の壁。描いた建物の上に少しずつ重なり、重なりきると描いたほうが消える */
+  photoWall(photoMap: Texture) {
+    const m = shade(mat({ map: photoMap, rough: 0.9, env: 0.6, transparent: true }), 'photo-wall', { uniforms: { dusk: this.dusk }, head: FAR, color: 'diffuseColor.a = farPhoto(vWp); if (diffuseColor.a < 0.01) discard;' });
+    const base = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      base(sh, r);
+      // 描いた壁やベランダより手前にあるものとして重ねる
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        vec4 lead = projectionMatrix * vec4(mvPosition.xyz * (1.0 - min(0.5, 2.6 / length(mvPosition.xyz))), 1.0);
+        if (gl_Position.w > 0.1 && lead.w > 0.1) gl_Position.z = lead.z / lead.w * gl_Position.w;`);
+    };
+    return m;
+  }
+
+  private nears = new Map<Material, Material>();
+  private nearSelf: Materials | null = null;
+  /** 同じ材質で、遠くでは写真の壁に替わって消えるもの */
+  get near(): Materials {
+    const swap = (v: unknown) => (v instanceof Material ? this.fading(v) : v);
+    return (this.nearSelf ??= new Proxy(this, {
+      get: (o, k) => {
+        const v = Reflect.get(o, k, o) as unknown;
+        return typeof v === 'function' ? (...a: unknown[]) => swap((v as (...a: unknown[]) => unknown).apply(o, a)) : swap(v);
+      },
+    }));
+  }
+
+  private fading(src: Material) {
+    let m = this.nears.get(src);
+    if (m) return m;
+    m = src.clone();
+    m.onBeforeCompile = (sh, r) => {
+      src.onBeforeCompile(sh, r);
+      sh.uniforms.duskNear = this.dusk;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vNearP;').replace('#include <project_vertex>', '#include <project_vertex>\nvNearP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vNearP;\n${FAR.replace(/dusk/g, 'duskNear').replace('farPhoto', 'farNear')}`)
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (farNear(vNearP) > 0.995) discard;');
+    };
+    m.customProgramCacheKey = () => `${src.customProgramCacheKey()}|near`;
+    this.nears.set(src, m);
+    return this.own(m);
+  }
+
   land(photoMap: Texture) {
     const [grass, soil] = [photo('grass'), photo('concrete')];
     this.landMaps ??= [grass, soil].map((t) => t && this.keep(t));

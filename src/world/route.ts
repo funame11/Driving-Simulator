@@ -43,6 +43,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const REACH = low ? 360 : getQuality() === 'mid' ? 520 : 600;
   const FIRST = low ? 160 : 260;
   const exists = new Set(ix.tiles.map(([i, j]) => key(i, j)));
+  const shot = new Set((ix.walls ?? []).map(([i, j]) => key(i, j)));
   const slots = new Map<string, Slot>();
   const signals = new SignalSystem();
   const net = new LaneNet();
@@ -125,6 +126,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     slots.delete(key(s.i, s.j));
     if (!s.parts) {
       s.data?.photo?.dispose();
+      s.data?.walls?.photo.dispose();
       return;
     }
     root.remove(s.parts.root);
@@ -139,9 +141,10 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const pull = async (s: Slot) => {
     busy++;
     try {
-      const t = await loadTile(src, s.i, s.j, size);
+      const t = await loadTile(src, s.i, s.j, size, shot.has(key(s.i, s.j)), low);
       if (s.gone) {
         t.photo?.dispose();
+        t.walls?.photo.dispose();
         return;
       }
       s.data = t;

@@ -10,6 +10,8 @@ export interface BuildingOptions {
   plain?: boolean;
   /** 屋根の色（空から見た写真の色） */
   roof?: number;
+  /** 壁の色（写真から読み取った色） */
+  wall?: number;
   /** 1階も住まいにする */
   home?: boolean;
 }
@@ -260,7 +262,8 @@ export function mansion(k: Kit, x: number, z: number, w: number, d: number, floo
   const fine = getQuality() !== 'low' && !o.plain;
   const FH = 3;
   const H = floors * FH + 0.6;
-  const tone = pick(r, [0xd8cfbf, 0xb98f74, 0xe4e0d6, 0x9b7a66, 0xcfd0cb, 0xc9b79c, 0x8d8b86]);
+  const own = pick(r, [0xd8cfbf, 0xb98f74, 0xe4e0d6, 0x9b7a66, 0xcfd0cb, 0xc9b79c, 0x8d8b86]);
+  const tone = o.wall ?? own;
   const sub = pick(r, [0xe9e6de, 0xd9d5cb, 0x6b625a, dim(tone, 0.72)]);
   const wall = r() < 0.7 ? tiles(k) : k.m.wall;
   const depth = 1.25;

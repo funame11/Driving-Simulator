@@ -1,16 +1,14 @@
 import './canvas';
-import { readFileSync } from 'node:fs';
+import { Mesh, type Material } from 'three';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { CARS, carById } from '../src/physics/specs';
 import { Vehicle } from '../src/physics/vehicle';
 import { LESSONS } from '../src/lessons';
 import { Materials } from '../src/world/materials';
 import { buildRoute } from '../src/world/route';
-import { parseIndex, type RouteIndex, type RouteSource } from '../src/world/route-data';
+import { loadTile, parseIndex, type RouteIndex } from '../src/world/route-data';
 import type { World } from '../src/world/types';
-
-const read = async (n: string) => new Uint8Array(readFileSync(new URL(`../public/route/${n}`, import.meta.url)));
-const source: RouteSource = { index: () => read('index.bin'), bin: (i, j) => read(`${i}_${j}.bin`), photo: async () => null };
+import { source } from './route-kit';
 
 let w: World;
 let ix: RouteIndex;
@@ -37,6 +35,34 @@ describe('足立〜野田', () => {
         expect(Math.abs(v.kmh), `${s.name} ${c.name}`).toBeLessThan(0.3);
       }
     }
+  }, 60000);
+
+  test('綾瀬駅のまわりの建物には、遠くで見せる写真の壁が、描いた建物と同じ場所に付く', async () => {
+    expect(ix.walls!.length).toBeGreaterThan(5);
+    const s = w.spawns[0];
+    await w.load!(s.x, s.z);
+    w.root.updateMatrixWorld(true);
+    const photos: Mesh[] = [];
+    w.root.traverse((o) => { if (o instanceof Mesh && (o.material as Material).customProgramCacheKey() === 'photo-wall') photos.push(o); });
+    expect(photos.length).toBeGreaterThan(2);
+    // 1棟ごとに、写真の壁の範囲の中に、描いた建物の当たり判定がある
+    let [hit, all] = [0, 0];
+    for (const [i, j] of ix.walls!) {
+      const t = await loadTile(source, i, j, ix.tile, true);
+      const [P, count, own, B] = [t.walls!.get('P'), t.walls!.get('count'), t.walls!.get('own'), t.get('bldg')];
+      for (let b = 0, at = 0; b < own.length; b++) {
+        const box = [Infinity, -Infinity, Infinity, -Infinity];
+        for (const end = at + count[b]; at < end; at++) {
+          box[0] = Math.min(box[0], P[at * 3]); box[1] = Math.max(box[1], P[at * 3]);
+          box[2] = Math.min(box[2], P[at * 3 + 2]); box[3] = Math.max(box[3], P[at * 3 + 2]);
+        }
+        const [x, z] = [B[own[b] * 9], B[own[b] * 9 + 1]];
+        all++;
+        if (x > box[0] && x < box[1] && z > box[2] && z < box[3]) hit++;
+      }
+    }
+    expect(all).toBeGreaterThan(200);
+    expect(hit).toBe(all);
   }, 60000);
 
   test('標高どおりに高低差があり、急な段差はない', () => {

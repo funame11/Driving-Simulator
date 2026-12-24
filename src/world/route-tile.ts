@@ -6,6 +6,7 @@ import { Kit, WHITE, YELLOW } from './kit';
 import { getQuality, rng, type Materials } from './materials';
 import { CAR_COLORS } from './props';
 import { tileBuildings } from './route-buildings';
+import { photoWalls } from './route-walls';
 import { along, CURB, type At, type Over, type RouteEdge, type RouteIndex, type TileData, type XZ } from './route-data';
 import type { Parked, Tree } from './route-field';
 import { buildOver, type overSides } from './route-over';
@@ -127,7 +128,14 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   yield;
 
   // ---- 建物 ----
-  yield* tileBuildings(k, t, colliders, P.nearMain);
+  const ground = new Map<number, number>();
+  yield* tileBuildings(k, t, colliders, P.nearMain, ground);
+  if (t.walls) {
+    const w = photoWalls(m, t, ground);
+    root.add(w);
+    out.own.push(w.material as Material);
+    yield;
+  }
   const walls = colliders.slice();
   const free = (x: number, z: number, r: number) => walls.every((c) => {
     const [dx, dz] = [x - c.x, z - c.z];

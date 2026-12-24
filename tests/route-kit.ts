@@ -1,5 +1,6 @@
 import './canvas';
 import { readFileSync } from 'node:fs';
+import { Texture } from 'three';
 import { expect, test } from 'vitest';
 import { TrafficSim } from '../src/traffic/sim';
 import { Materials } from '../src/world/materials';
@@ -7,7 +8,7 @@ import { buildRoute } from '../src/world/route';
 import { parseIndex, type RouteSource } from '../src/world/route-data';
 
 const read = async (n: string) => new Uint8Array(readFileSync(new URL(`../public/route/${n}`, import.meta.url)));
-export const source: RouteSource = { index: () => read('index.bin'), bin: (i, j) => read(`${i}_${j}.bin`), photo: async () => null };
+export const source: RouteSource = { index: () => read('index.bin'), bin: (i, j) => read(`${i}_${j}.bin`), photo: async () => null, walls: (i, j) => read(`${i}_${j}.wall.bin`), wallPhoto: async () => new Texture() };
 export const open = async () => ({ ix: await parseIndex(await source.index()), w: await buildRoute(new Materials(), source) });
 
 /** 長い道を part 個に分けた k 番目の区画で、車線の上に物がないか調べる */
