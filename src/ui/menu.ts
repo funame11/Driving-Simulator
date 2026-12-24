@@ -36,7 +36,7 @@ function silhouette(c: CarSpec) {
 /** 実在の街の、もとにした地図 */
 const CREDITS: Record<string, string | undefined> = {
   ginza: '地図：国土交通省 PLATEAU を加工、© OpenStreetMap contributors',
-  route: '走りながら街を読み込むので、通信が必要です。地図：国土地理院の地理院タイルを加工、© OpenStreetMap contributors',
+  route: '走りながら街を読み込むので、通信が必要です。地図：国土地理院の地理院タイルを加工、© OpenStreetMap contributors、国土交通省 PLATEAU（CC BY 4.0）',
 };
 
 /** スタート画面。練習をえらび、車や天気を決めて走り出す */

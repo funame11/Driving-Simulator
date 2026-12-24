@@ -5,6 +5,10 @@ from shapely.strtree import STRtree
 from osm import load
 from geo import *
 from area import AREA,LINE,TILES,TILE
+def flyover(nd,wy):
+    """ほかの道を、つながらずに上でまたぐ幹線の橋。走る道ではなく、頭上の物として扱う"""
+    G=[(w,t,LineString([nd[i][:2] for i in ns if i in nd]),set(ns)) for w,(t,ns) in wy.items() if t.get('highway') in MAJOR|{'unclassified','residential'} and sum(i in nd for i in ns)>1];T=STRtree([g[2] for g in G]);A=AREA.buffer(40)
+    return {w for w,t,l,ns in G if t['highway'] in MAJOR and t.get('bridge') not in(None,'no') and A.intersects(l) and any(not ns&G[j][3] and A.contains(l.intersection(G[j][2]).centroid) for j in T.query(l,'crosses'))}
 MAJOR={'trunk','primary','secondary','tertiary','trunk_link','primary_link','secondary_link','tertiary_link'}
 def graph(R,extra=()):
     nd,wy=load();P=lambda i:nd[i][:2];inside=lambda i:i in nd and (int(P(i)[0]//TILE),int(P(i)[1]//TILE)) in T;T=set(TILES)

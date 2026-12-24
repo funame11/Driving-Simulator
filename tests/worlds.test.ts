@@ -39,13 +39,14 @@ describe.each(worlds.map((w) => [w.name, w] as const))('%s', (_n, w) => {
     const dt = 1 / 30;
     for (let t = 0; t < 420; t += dt) {
       w.signals && (w.signals.time += dt);
-      const before = sim.cars.map((c) => c.lane);
+      const before = sim.cars.map((c) => ({ l: c.lane, next: c.next, out: c.s + c.length / 2 > c.lane.len }));
       sim.update(dt, null);
       sim.cars.forEach((c, i) => {
         moved[i] += c.v * dt;
         worst = Math.max(worst, c.stuck);
-        const l = before[i];
-        if (c.lane !== l && l.signal >= 0 && w.signals!.state(l.signal) === 'r' && w.signals!.remaining(l.signal) < 24) ran++;
+        // 車の前の端が、赤信号の停止線を越えたか（青のうちに中へ進んで待つ右折車は、越えたあとなので数えない）
+        const { l, next, out } = before[i];
+        if (!out && next && l.signal >= 0 && (c.lane === next || (c.lane === l && c.s + c.length / 2 > l.len)) && w.signals!.state(l.signal) === 'r' && w.signals!.remaining(l.signal) < 24.4) ran++;
       });
       if (Math.round(t / dt) % 15 === 0)
         for (let a = 0; a < sim.cars.length; a++) for (let b = a + 1; b < sim.cars.length; b++) if (Math.hypot(sim.cars[a].x - sim.cars[b].x, sim.cars[a].z - sim.cars[b].z) < 1.9) overlaps++;
