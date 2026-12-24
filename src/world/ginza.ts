@@ -372,7 +372,7 @@ export function buildGinza(m: Materials, data: GinzaData): World {
     },
     spawns: [
       { name: '中央通り（四丁目の手前）', x: -6.3, z: 104, yaw: 0 },
-      { name: '晴海通り（数寄屋橋へ）', x: 104, z: 13.2, yaw: Math.PI / 2 },
+      { name: '晴海通り（数寄屋橋へ）', x: 104, z: 10.4, yaw: Math.PI / 2 },
       { name: '並木通り（一方通行）', x: -138.3, z: 232, yaw: 0 },
       { name: 'みゆき通り（信号のない交差点）', x: -166, z: 135.4, yaw: -Math.PI / 2 },
       { name: '外堀通り（高速道路の下）', x: -212.7, z: 92, yaw: Math.PI },
