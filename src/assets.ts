@@ -4,14 +4,18 @@ import { NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture } from 'three';
 const urls = import.meta.glob('./assets/*.webp', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
 const images = new Map<string, HTMLImageElement>();
 
+export async function imageFrom(url: string) {
+  const im = new Image();
+  im.src = url;
+  await im.decode();
+  return im;
+}
+
 /** 最初に1回だけ、すべての画像を読み込む。失敗した画像は使わずに続ける */
 export async function loadAssets() {
   await Promise.all(Object.entries(urls).map(async ([path, url]) => {
-    const im = new Image();
-    im.src = url;
     try {
-      await im.decode();
-      images.set(path.replace(/^.*\/|\.webp$/g, ''), im);
+      images.set(path.replace(/^.*\/|\.webp$/g, ''), await imageFrom(url));
     } catch {
       console.warn('画像を読み込めませんでした', path);
     }

@@ -1,6 +1,6 @@
 import {
-  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, ShaderChunk, SRGBColorSpace, Vector2,
-  type Material, type Side, type Texture, type WebGLProgramParametersWithUniforms,
+  CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, RepeatWrapping, ShaderChunk, SRGBColorSpace, Texture, Vector2,
+  type Material, type Side, type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { photo } from '../assets';
 
@@ -297,6 +297,47 @@ export class Materials {
     m = this.own(mat({ map: tex('color'), vertexColors: true, surface: quality === 'low' ? null : tex('surface'), rough: quality === 'low' ? 0.8 : 1, metal: quality === 'low' ? 0 : 1, emissive: 0xffffff, emissiveMap: tex('light'), env: 1.1 }));
     this.lit(m);
     this.facades.set(key, m);
+    return m;
+  }
+
+  /** 実在の建物の写真を貼った壁。夜は、暗く写っている窓のところに明かりをともす */
+  cityPhoto(im: HTMLImageElement | null) {
+    let map: Texture | null = null;
+    if (im) {
+      // 軽い画質では、半分の大きさにしてメモリーを節約する
+      if (quality === 'low') map = canvasTexture(im.width / 2, im.height / 2, (g) => g.drawImage(im, 0, 0, im.width / 2, im.height / 2));
+      else {
+        map = new Texture(im);
+        map.colorSpace = SRGBColorSpace;
+        map.anisotropy = 8;
+      }
+      map.flipY = false;
+      map.needsUpdate = true;
+    }
+    const m = this.own(shade(mat({ map, color: map ? 0xffffff : 0x9a9a98, rough: 0.62, metal: 0.08, env: 0.7, emissive: 0xffffff }), 'city', {
+      // 近くで見たときに、ぼやけた写真がのっぺりしないよう、細かいむらを足す
+      color: `
+        vec2 wq = vec2(abs(vWn.x) > abs(vWn.z) ? vWp.z : vWp.x, vWp.y);
+        diffuseColor.rgb *= 0.95 + 0.1 * vnoise(wq * vec2(9.0, 7.0));`,
+    }));
+    const base = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      base.call(m, sh, r);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `
+        {
+          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+          vec2 room = floor(wq / vec2(3.2, 3.5));
+          float seed = h21(room + floor(abs(vWn.xz) * 7.0));
+          float lit = step(0.5, seed) * step(abs(vWn.y), 0.5) * step(3.6, vWp.y);
+          vec3 lamp = mix(vec3(1.0, 0.72, 0.42), vec3(0.85, 0.93, 1.0), step(0.72, h21(room + 9.0)));
+          // 1部屋を2枚の窓に分け、窓と窓、階と階のあいだは暗く残す
+          vec2 win = fract(wq / vec2(1.6, 3.5));
+          float glass = smoothstep(0.05, 0.09, win.x) * smoothstep(0.95, 0.91, win.x) * smoothstep(0.24, 0.28, win.y) * smoothstep(0.9, 0.84, win.y);
+          float pane = smoothstep(0.15, 0.03, lum) * glass * mix(0.6, 1.0, win.y);
+          totalEmissiveRadiance *= lamp * lit * pane * (0.25 + seed * 0.5) + diffuseColor.rgb * vec3(1.0, 0.82, 0.62) * (0.1 + 0.5 * exp(-max(vWp.y, 0.0) / 9.0));
+        }`);
+    };
+    this.lit(m);
     return m;
   }
 

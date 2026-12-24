@@ -90,17 +90,26 @@ export class LaneNet {
     b.prev.push(a.id);
   }
 
-  /** 交差点の中の経路を作り、前後の車線とつなぐ */
-  connect(a: Lane, b: Lane, junction: number, limit: number, rank: number) {
+  /** 交差点の中の経路を作り、前後の車線とつなぐ。as を渡すと、向きの差によらず、その曲がり方として扱う */
+  connect(a: Lane, b: Lane, junction: number, limit: number, rank: number, as?: -1 | 0 | 1) {
     const n = a.x.length - 1;
     const p0: [number, number] = [a.x[n], a.z[n]];
     const p3: [number, number] = [b.x[0], b.z[0]];
     const d0 = norm(a.x[n] - a.x[n - 1], a.z[n] - a.z[n - 1]);
     const d1 = norm(b.x[1] - b.x[0], b.z[1] - b.z[0]);
     const cross = d0[0] * d1[1] - d0[1] * d1[0];
-    const turn = Math.abs(cross) < 0.3 ? 0 : cross > 0 ? 1 : -1;
+    const turn = as ?? (Math.abs(cross) < 0.3 ? 0 : cross > 0 ? 1 : -1);
     const pts: [number, number][] = [p0];
-    if (turn === 0) {
+    if (as === 0) {
+      // 道なりに少し曲がる交差点もあるので、前後の向きになめらかにつなぐ
+      const k = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]) / 3;
+      for (let i = 1; i <= 10; i++) {
+        const t = i / 10;
+        const u = 1 - t;
+        const f = (j: 0 | 1) => u * u * u * p0[j] + 3 * u * u * t * (p0[j] + d0[j] * k) + 3 * u * t * t * (p3[j] - d1[j] * k) + t * t * t * p3[j];
+        pts.push([f(0), f(1)]);
+      }
+    } else if (turn === 0) {
       for (let i = 1; i <= 8; i++) {
         const t = i / 8;
         const k = t * t * (3 - 2 * t);

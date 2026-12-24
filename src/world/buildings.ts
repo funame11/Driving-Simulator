@@ -11,7 +11,7 @@ export interface BuildingOptions {
 }
 
 /** 建物の1つの面。u は外から見て右向き、v は高さ、out は壁からの出っぱり */
-class Face {
+export class Face {
   private nx: number;
   private nz: number;
   constructor(private k: Kit, private x: number, private y: number, private z: number, readonly rot: number, private base: number) {
@@ -126,7 +126,7 @@ const OPEN = (i: number): [number, number, number, number] => {
 };
 
 /** 店の正面（縦に4種）。0 明るい店 1 飲食店 2 シャッター 3 事務所の入口 */
-function shopfronts(k: Kit) {
+export function shopfronts(k: Kit) {
   return k.m.painted('shopfront', 1024, 1024, (g, pass) => {
     const r = rng(23);
     const C = pass === 'color';
@@ -179,7 +179,7 @@ function shopfronts(k: Kit) {
     });
   });
 }
-const FRONT = (i: number, w: number, r: () => number): [number, number, number, number] => {
+export const FRONT = (i: number, w: number, r: () => number): [number, number, number, number] => {
   const span = Math.min(1, w / 9);
   const a = Math.round(r() * (1 - span) * 8) / 8;
   return [a, 0.752 - i * 0.25, a + span, 0.998 - i * 0.25];
@@ -372,7 +372,7 @@ function office(k: Kit, x: number, z: number, w: number, d: number, floors: numb
   }
 }
 
-const TENANTS: [string, string, string][] = [
+export const TENANTS: [string, string, string][] = [
   ['学習塾', '#f2c230', '#1b2d5a'], ['歯科', '#ffffff', '#1f7f8a'], ['居酒屋', '#a3271f', '#fff'], ['整体院', '#2f7d4f', '#fff'], ['英会話', '#1f5fae', '#fff'], ['美容室', '#26262a', '#e8dcc4'],
   ['行政書士', '#f4f4f0', '#333'], ['珈琲', '#4a2f20', '#f0dfc2'], ['囲碁', '#efe6cf', '#2a2a2a'], ['旅行', '#e4692c', '#fff'], ['眼科', '#eaf4fa', '#1d5fa5'], ['司法書士', '#22405f', '#fff'],
 ];

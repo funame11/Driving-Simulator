@@ -49,9 +49,12 @@ export class TrafficSim {
   readonly cars: AiCar[] = [];
   private byLane = new Map<number, AiCar[]>();
   private r = rng(20240);
+  /** 街の外から入ってくる車線 */
+  private entrances: Lane[];
   private playerLane: { lane: Lane; s: number } | null = null;
 
   constructor(readonly net: LaneNet, readonly signals: SignalSystem | null, count: number, avoid: { x: number; z: number }, types: number[] = CARS.map((_, i) => i)) {
+    this.entrances = net.lanes.filter((l) => l.junction < 0 && !l.prev.length && l.next.length);
     const roads = net.lanes.filter((l) => l.junction < 0 && l.len > 14);
     const total = roads.reduce((a, l) => a + l.len, 0);
     for (let tries = 0; this.cars.length < count && tries < count * 40; tries++) {
@@ -92,7 +95,7 @@ export class TrafficSim {
       this.playerLane = h && { lane: h.lane, s: h.s };
     } else this.playerLane = null;
     for (const c of this.cars) this.drive(c, dt, player);
-    for (const c of this.cars) this.move(c, dt);
+    for (const c of this.cars) this.move(c, dt, player);
   }
 
   private drive(c: AiCar, dt: number, player: PlayerInfo | null) {
@@ -239,11 +242,12 @@ export class TrafficSim {
     return null;
   }
 
-  private move(c: AiCar, dt: number) {
+  private move(c: AiCar, dt: number, player: PlayerInfo | null) {
     c.v = Math.max(0, c.v + c.a * dt);
     c.s += c.v * dt;
     while (c.s > c.lane.len) {
       if (!c.next) {
+        if (this.reenter(c, player)) break;
         c.s = c.lane.len;
         c.v = 0;
         break;
@@ -256,6 +260,21 @@ export class TrafficSim {
       c.waited = 0;
     }
     this.pose(c);
+  }
+
+  /** 街の外へ出た車を、別の道の端から入ってくる車として使い直す */
+  private reenter(c: AiCar, player: PlayerInfo | null) {
+    const from = this.entrances[(this.r() * this.entrances.length) | 0];
+    if (!from || this.cars.some((o) => o !== c && o.lane === from && o.s < 26)) return false;
+    if (player && Math.hypot(player.x - from.x[0], player.z - from.z[0]) < 90) return false;
+    c.lane = from;
+    c.prevLane = null;
+    c.next = this.choose(from);
+    c.s = c.length / 2 + 0.5;
+    c.v = from.limit * 0.7;
+    c.admitted = false;
+    c.waited = 0;
+    return true;
   }
 
   /** 前後の車輪がそれぞれ経路に乗るように、位置と向きを決める */
