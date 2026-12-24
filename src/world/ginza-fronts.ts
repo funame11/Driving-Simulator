@@ -340,8 +340,8 @@ export function storefronts(k: Kit, list: Base[], busy: (x: number, z: number) =
       if (w > 3 && r() < (q.main ? 0.5 : 0.4)) {
         const [name, fg] = NAMES[(r() * NAMES.length) | 0];
         const [px, py, pz] = f.at(0, H - 0.45, 0.15);
-        const wide = Math.min(w - 0.6, name.length * (name.charCodeAt(0) > 255 ? 0.42 : 0.3) + 0.5);
-        k.plate(name, `#${body.toString(16).padStart(6, '0')}`, body < 0x808080 ? fg : '#26241f', px, py, pz, rot, wide, 0.36);
+        const wide = Math.max(0.5, Math.floor(Math.min(w - 0.6, name.length * (name.charCodeAt(0) > 255 ? 0.42 : 0.3) + 0.5) / 0.36)) * 0.36;
+        k.plate(name, `#${body.toString(16).padStart(6, '0')}`, body < 0x808080 ? fg : '#26241f', px, py, pz, rot, wide, 0.36, false, 96);
       }
       // 路地の袖看板
       if (!q.main && w > 3.5 && q.h > 9 && r() < 0.34 && !busy(x, z)) {

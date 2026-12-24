@@ -13,7 +13,7 @@ import { buildCity } from './world/city';
 import { Environment } from './world/env';
 import { buildGinza } from './world/ginza';
 import { loadGinza, type GinzaData } from './world/ginza-data';
-import { Materials, setMaterialQuality, type Quality } from './world/materials';
+import { HAND, Materials, setMaterialQuality, type Quality } from './world/materials';
 import { buildParking } from './world/parking';
 import { buildSchool } from './world/school';
 import { buildSuburb } from './world/suburb';
@@ -127,7 +127,6 @@ export class Session {
   /** keep: 今の車の状態を保ったまま作り直す（画質を変えたとき） */
   async loadWorld(s: Settings, keep = false) {
     const { place } = s;
-    if (place === 'ginza') ginza ??= await loadGinza();
     this.disposeCar();
     this.disposeTraffic();
     if (this.world) {
@@ -135,6 +134,8 @@ export class Session {
       this.world.root.traverse((o: Object3D) => (o as Mesh).geometry?.dispose());
       this.mats?.dispose();
     }
+    // 前の場所を片付けてから読み込み、2つぶんのメモリーを同時に使わないようにする
+    if (place === 'ginza') ginza = await loadGinza(this.renderer, HAND || this.quality === 'low');
     this.mats = new Materials();
     this.world = BUILD[place](this.mats);
     this.scene.add(this.world.root);

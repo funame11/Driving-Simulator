@@ -41,6 +41,34 @@ export function loadSettings(): Settings {
   }
 }
 
+const TRIAL = 'driving-simulator:ginza';
+
+/** 銀座はメモリーを多く使う。開いている間は 'try'、ふつうに閉じたら 'ok' と書いておき、落ちたかどうかを次に開いたときに見分ける */
+export function markGinza(v: 'try' | 'ok') {
+  try {
+    localStorage.setItem(TRIAL, v);
+  } catch {
+    // 保存できなければ場所も残らないので、くり返し落ちることはない
+  }
+}
+
+/** 前回銀座で落ちていたら、別の場所から始める。くり返し落ちて開けなくなるのを防ぐ。戻り値は画面に出すお知らせ */
+export function escapeGinza(s: Settings): string | null {
+  if (s.place !== 'ginza') return null;
+  let was: string | null = null;
+  try {
+    was = localStorage.getItem(TRIAL);
+  } catch {
+    return null;
+  }
+  if (was === 'ok') return null;
+  s.place = DEFAULTS.place;
+  s.spawn = 0;
+  if (was === 'try') s.quality = 'low';
+  saveSettings(s);
+  return was === 'try' ? '前回、銀座を開いている間にページが止まったようです。画質を「軽い」にして、教習所から始めます。' : '銀座を軽くしました。念のため、教習所から始めます。';
+}
+
 export function saveSettings(s: Settings) {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));

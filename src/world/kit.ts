@@ -146,7 +146,7 @@ export class Kit {
   }
 
   /** 文字だけの看板。tall を true にすると縦書き */
-  plate(text: string, bg: string, fg: string, x: number, y: number, z: number, yaw: number, w: number, h: number, tall = false) {
+  plate(text: string, bg: string, fg: string, x: number, y: number, z: number, yaw: number, w: number, h: number, tall = false, fine = 256) {
     if (tall) {
       const chars = [...text];
       const m = this.m.sign(`tall:${text}${bg}`, 192, 256, (g) => {
@@ -162,9 +162,10 @@ export class Kit {
       this.board(m, x, y, z, yaw, w, h, 0);
       return;
     }
-    const px = Math.round(Math.min(1024, (256 * w) / h));
-    const f = label(text, bg, fg, px, 256);
-    this.board(this.m.sign(`plate:${text}${bg}${px}`, px, 256, f.draw), x, y, z, yaw, w, h);
+    // 幅を 1/8 刻みにそろえ、同じ文字の看板で絵を使い回す
+    const px = fine * Math.min(4, Math.max(0.25, Math.round((8 * w) / h) / 8));
+    const f = label(text, bg, fg, px, fine);
+    this.board(this.m.sign(`plate:${text}${bg}${px}:${fine}`, px, fine, f.draw), x, y, z, yaw, w, h);
   }
 
   /** 停めてある車（props.ts がまとめて描く） */

@@ -262,6 +262,7 @@ h1 { font-size: 26px; line-height: 1.35; font-weight: 700; outline: none; }
 .board h2 { font-size: 29px; line-height: 1.3; margin-bottom: 6px; }
 .board ol { display: grid; gap: 4px; font-size: 16px; counter-reset: n; }
 .board li { text-wrap: pretty; word-break: auto-phrase; display: flex; gap: 10px; counter-increment: n; }
+.board .warn { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgb(255 255 255 / .45); font-size: 14px; line-height: 1.5; }
 .board li::before { content: counter(n); min-width: 11px; font: 700 18px/24px var(--num); }
 
 .base .conds { flex: 6 1 420px; min-width: 0; display: flex; border-radius: 12px; overflow: hidden; background: var(--glass); }
