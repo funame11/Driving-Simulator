@@ -23,7 +23,28 @@ export function text(e: Element, s: string) {
   if (e.textContent !== s) e.textContent = s;
 }
 
+/** 標識（黄色いひし形）の絵 */
+export function sign(d: string): SVGSVGElement {
+  const s = svg(`<rect x="7" y="7" width="26" height="26" rx="4" transform="rotate(45 20 20)" fill="#ffcc1a" stroke="#17140a" stroke-width="1.6"/><path d="${d}" stroke="#17140a" stroke-width="2.6"/>`, '0 0 40 40');
+  s.classList.add('sign');
+  return s;
+}
+
 export const ICON = {
+  tools: '<path d="M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z"/>',
+  check: '<path d="m5 13 5 5 9-11" stroke-width="3"/>',
+  bang: '<path d="M12 6v7M12 17.5v.1" stroke-width="3"/>',
+  next: '<path d="m9 5 7 7-7 7" stroke-width="2.4"/>',
+  prev: '<path d="m15 5-7 7 7 7" stroke-width="2.4"/>',
+  play: '<path d="m8 5 11 7-11 7Z" fill="currentColor"/>',
+  redo: '<path d="M5 12a7 7 0 1 0 2.3-5.2M7 3v4h4" stroke-width="2.2"/>',
+  list: '<path d="M5 7h14M5 12h14M5 17h14" stroke-width="2.2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/>',
+  rain: '<path d="M7 14a4 4 0 0 1 .5-8 5 5 0 0 1 9.3 1.2A3.5 3.5 0 0 1 17 14M8 17l-1 3M12.5 17l-1 3M17 17l-1 3"/>',
+  road: '<path d="M7 20 9 4M17 20 15 4M12 5v2M12 11v2M12 17v2"/>',
+  tune: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   belt: '<circle cx="12" cy="5" r="2.6"/><path d="M6.5 21v-6.5a5.5 5.5 0 0 1 11 0V21M8 11l8.5 8M7 18h10"/>',
   engine: '<path d="M12 3.5v8"/><path d="M7 6.6a7.5 7.5 0 1 0 10 0"/>',
   parking: '<circle cx="12" cy="12" r="6.2"/><path d="M10.4 15.2V8.9h2.1a1.9 1.9 0 0 1 0 3.9h-2.1M3.6 6.2a10.3 10.3 0 0 0 0 11.6M20.4 6.2a10.3 10.3 0 0 1 0 11.6"/>',

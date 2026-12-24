@@ -15,12 +15,13 @@ import { Materials, setMaterialQuality, type Quality } from './world/materials';
 import { buildParking } from './world/parking';
 import { buildSchool } from './world/school';
 import { buildSuburb } from './world/suburb';
-import { measureStall, type StallResult } from './world/stall';
-import type { World } from './world/types';
+import { findTarget, measureStall, type StallPose } from './world/stall';
+import type { Stall, World } from './world/types';
 
-export type CameraMode = 'cockpit' | 'chase' | 'top' | 'menu';
+export type CameraMode = 'cockpit' | 'chase' | 'top' | 'menu' | 'result';
 const BUILD: Record<string, (m: Materials) => World> = { school: buildSchool, parking: buildParking, city: buildCity, suburb: buildSuburb };
 const OTHER_CAR = '他の車';
+const PARKED = '停車中の車';
 
 /** 画面に重ねて出すミラーの枠（画面左上からの px） */
 export interface Panel {
@@ -57,6 +58,11 @@ export class Session {
   blinkOn = false;
   contacts = 0;
   panels: Panel[] = [];
+  /** ふりかえりで真上から映す枠と、画面の高さに収める長さ [m] */
+  focus: { stall: Stall; yaw: number; span: number } | null = null;
+  /** 止まっている車がいない枠 */
+  private free: Stall[] = [];
+  private target: Stall | null = null;
   onImpact: (label: string, speed: number) => void = () => {};
   onBlink: (on: boolean) => void = () => {};
   private mats: Materials | null = null;
@@ -127,6 +133,8 @@ export class Session {
     this.world = BUILD[s.place](this.mats);
     this.scene.add(this.world.root);
     this.grid = new ColliderGrid(this.world.colliders);
+    this.free = this.world.stalls.filter((p) => !this.world.colliders.some((c) => c.label === PARKED && Math.hypot(c.x - p.x, c.z - p.z) < 1.5));
+    this.target = null;
     this.env.setLamps(this.world.lamps, (x, z) => this.world.ground.height(x, z) - 0.1);
     this.loadMood(s);
     this.loadCar(s, keep);
@@ -170,6 +178,7 @@ export class Session {
     const p = this.world.spawns[s.spawn] ?? this.world.spawns[0];
     this.vehicle.place(p.x, p.z, p.yaw, this.world.ground);
     this.contacts = 0;
+    this.target = null;
     this.chase.ready = false;
     this.loadTraffic(s);
     this.car.sync(1, { lights: 0, brake: false, reverse: false, left: false, right: false });
@@ -338,6 +347,11 @@ export class Session {
         cam.position.set(px, this.at.y + h, pz);
         cam.rotation.set(-Math.PI / 2, v.yaw, 0, 'YXZ');
         cam.fov = fit(48, 40);
+      } else if (this.mode === 'result' && this.focus) {
+        const { stall, yaw, span } = this.focus;
+        cam.fov = 30;
+        cam.position.set(stall.x, this.world.ground.height(stall.x, stall.z) + span / 2 / Math.tan(MathUtils.degToRad(15)), stall.z);
+        cam.rotation.set(-Math.PI / 2, yaw, 0, 'YXZ');
       } else {
         const a = v.yaw + 2.5 + Math.sin(this.time * 0.11) * 0.55;
         const r = L * 0.75 + 3.4;
@@ -348,7 +362,7 @@ export class Session {
         cam.fov = fit(40, 44);
       }
     }
-    const [ox, oy] = this.mode === 'menu' ? this.menuShift : [0, this.mode === 'top' ? 0 : this.raise];
+    const [ox, oy] = this.mode === 'menu' || this.mode === 'result' ? this.menuShift : [0, this.mode === 'top' ? 0 : this.raise];
     if (ox || oy) cam.setViewOffset(this.size.w, this.size.h, ox * this.size.w, oy * this.size.h, this.size.w, this.size.h);
     else if (cam.view) cam.clearViewOffset();
     cam.updateProjectionMatrix();
@@ -400,9 +414,27 @@ export class Session {
     return hit ? Math.round((hit.lane.limit * 3.6) / 10) * 10 : null;
   }
 
-  /** 駐車枠に入っていれば、枠に対する位置を測る */
-  measureStall(): StallResult | null {
+  /** 車軸の中間から車体の中央まで（うしろが +）[m] */
+  private get mid() {
     const f = this.car.frame;
-    return measureStall(this.world.stalls, this.vehicle.spec, this.at.x, this.at.z, this.vehicle.yaw, f.z(f.L / 2));
+    return f.z(f.L / 2);
+  }
+
+  /** 駐車枠に入っていれば、枠に対する位置を測る */
+  measureStall(): StallPose | null {
+    return measureStall(this.world.stalls, this.vehicle.spec, this.at.x, this.at.z, this.vehicle.yaw, this.mid);
+  }
+
+  /** バックで入れようとしている、空いた枠 */
+  aimStall(): StallPose | null {
+    const p = findTarget(this.free, this.vehicle.spec, this.at.x, this.at.z, this.vehicle.yaw, this.mid, this.target);
+    this.target = p?.stall ?? null;
+    return p;
+  }
+
+  /** 地面の点が、画面のどこに映るか（左上からの px） */
+  project(x: number, z: number): [number, number] {
+    const p = new Vector3(x, this.world.ground.height(x, z), z).project(this.camera);
+    return [((p.x + 1) / 2) * this.size.w, ((1 - p.y) / 2) * this.size.h];
   }
 }
