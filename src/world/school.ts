@@ -9,7 +9,7 @@ import { building, Kit, WHITE, YELLOW } from './kit';
 import { rng, type Materials } from './materials';
 import { Region, roundRect, turtle } from './region';
 import { roadside } from './roadside';
-import { smooth, type World } from './types';
+import { smooth, type Stall, type World } from './types';
 
 type Pt = [number, number];
 const CURB = 0.11;
@@ -170,11 +170,14 @@ export function buildSchool(m: Materials): World {
 
   // ---- 発着所 ----
   k.line([[-30, 40.1], [30, 40.1]], 0.12, WHITE, [1.5, 1.5]);
-  const stalls = [];
+  const stalls: Stall[] = [
+    { x: 19.93, z: 18, yaw: 0, width: 2.35, length: 7, kind: 'parallel' },
+    { x: 44.5, z: 17.25, yaw: Math.PI / 2, width: 3.5, length: 5.5 },
+  ];
   for (let i = 0; i < 6; i++) {
     const x = -22.5 + i * 9;
     k.line([[x - 3.6, 41.8], [x - 3.6, 45], [x + 3.6, 45], [x + 3.6, 41.8]], 0.12);
-    stalls.push({ x, z: 43.4, yaw: Math.PI / 2, width: 3.2, length: 7.2 });
+    stalls.push({ x, z: 43.4, yaw: Math.PI / 2, width: 3.2, length: 7.2, kind: 'stop' });
   }
   k.sign('start', 0, 47.2, Math.PI, { h: 2.2, size: 0.9 });
   schoolHouse(k);

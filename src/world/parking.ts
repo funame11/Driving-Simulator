@@ -105,7 +105,7 @@ export function buildParking(m: Materials): World {
   for (let i = 0; i < 6; i++) {
     const x = 11.5 + i * 6.6;
     k.line([[x - 3.2, 26.3], [x - 3.2, 28.8], [x + 3.2, 28.8], [x + 3.2, 26.3]], 0.1);
-    stalls.push({ x, z: 27.6, yaw: Math.PI / 2, width: 2.5, length: 6.4 });
+    stalls.push({ x, z: 27.6, yaw: Math.PI / 2, width: 2.5, length: 6.4, kind: 'parallel' });
     if (i === 0 || i === 2 || i === 4) park(x, 27.65, Math.PI / 2);
   }
 

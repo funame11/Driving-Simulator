@@ -19,6 +19,8 @@ export interface Stall {
   yaw: number;
   width: number;
   length: number;
+  /** parallel: 縦列駐車の枠 / stop: 発着所の停車位置（駐車のガイドは出さない） */
+  kind?: 'parallel' | 'stop';
 }
 
 export interface World {
