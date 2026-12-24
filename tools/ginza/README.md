@@ -25,6 +25,6 @@ python3 pack.py 66 ../../src/assets/ginza           # 写真を 2048×2048 の�
 座標は、中央通りが z 軸、晴海通りが x 軸になるように回してあります（-z が京橋の方向、-x が日比谷の方向）。
 `ginza.bin` は gzip で、`[見出しの長さ u32][見出し JSON][配列…]` の並びです。読み方は `src/world/ginza-data.ts` にあります。
 
-## 写真を使わない描き方（試作）
+## 遠くは写真、近くは描いた壁（試作）
 
-`python3 paint.py ../../src/assets/ginza-paint/paint.bin` は、`wins.py` と `cut.py` のあとに動かします。写真から壁の色・仕上げ・窓の並びだけを読み取り、写真は書き出しません。URL に `?paint` を付けて銀座を開くと、この描き方になります。
+`python3 paint.py ../../src/assets/ginza-paint/paint.bin` は、`wins.py` と `cut.py` のあとに動かします。写真から壁の色・仕上げ・足りない窓の並びを読み取り、遠くで見せる粗い写真（`paint-*.webp`）と一緒に書き出します。URL に `?paint` を付けて銀座を開くと、この描き方になります。

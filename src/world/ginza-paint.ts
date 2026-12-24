@@ -5,11 +5,11 @@ import type { Kit } from './kit';
 /** 壁を区切る大きさ [m]。見えない区画を描かずにすむ */
 const BLOCK = 120;
 
-/** 写真を使わず、色・仕上げ・窓の並びだけから描く街並み */
+/** 近くは色・仕上げ・窓の並びから描き、遠くは写真で見せる街並み。写真から読み取った窓は、別に置いてある */
 export function paintedCity(root: Group, k: Kit, d: GinzaData) {
   const { b, m } = k;
-  walls(root, m.cityWall(), d);
-  windows(root, m.cityWindow(), d);
+  walls(root, m.cityWall(d.pages), d);
+  windows(root, m.cityWindow(true), d);
   const cap = d.get('cap');
   const n = cap.length / 10;
   const at = (c: number, i: number) => cap[c * n + i] * d.unit;
@@ -19,6 +19,7 @@ export function paintedCity(root: Group, k: Kit, d: GinzaData) {
     b.box(m.solid, (x0 + x1) / 2, y, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) + 0.2, h, deep, { rot: Math.atan2(z0 - z1, x1 - x0), color: (r << 16) | (g << 8) | u, bottom: true, cast: h > 0.45 });
   }
   clocks(k);
+  arch(k);
 }
 
 /** 四丁目の時計塔。塔の4面に文字盤を付ける */
@@ -44,6 +45,44 @@ function clocks(k: Kit) {
   }
 }
 
+/** 四丁目の角の百貨店。角の壁いっぱいのアーチ */
+function arch(k: Kit) {
+  const face = k.m.sign('corner-arch', 384, 1024, (g, w, h) => {
+    const shape = (e: number) => {
+      const r = w / 2 - e;
+      g.beginPath();
+      g.moveTo(e, h);
+      g.lineTo(e, e + r);
+      g.arc(w / 2, e + r, r, Math.PI, 0);
+      g.lineTo(w - e, h);
+      g.closePath();
+    };
+    g.fillStyle = '#6d675d';
+    g.fillRect(0, 0, w, h);
+    // ひし形の飾り格子
+    for (let y = -12; y < h; y += 24) for (let x = (y / 24) % 2 ? 0 : 12; x < w + 12; x += 24) {
+      g.fillStyle = (x + y) % 5 ? '#a89d8a' : '#c2b7a2';
+      g.beginPath();
+      g.moveTo(x, y - 10); g.lineTo(x + 10, y); g.lineTo(x, y + 10); g.lineTo(x - 10, y);
+      g.fill();
+    }
+    shape(44); g.fillStyle = '#3a342c'; g.fill();
+    shape(50); g.fillStyle = '#b39c7c'; g.fill();
+    shape(76); g.fillStyle = '#57493a'; g.fill();
+    shape(82);
+    const q = g.createLinearGradient(0, 0, w, h);
+    ['#3b3029', '#2a231f', '#372c25', '#1f1a18'].forEach((c, i) => q.addColorStop(i / 3, c));
+    g.fillStyle = q;
+    g.fill();
+    g.clip();
+    g.strokeStyle = 'rgba(255,240,215,.13)';
+    g.lineWidth = 2;
+    for (let y = 60; y < h; y += 74) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    for (let x = 82; x < w; x += 55) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+  });
+  k.board(face, 17.2, 4.7, -21.2, -Math.PI / 4 - 0.014, 9.6, 25.4, 0.6);
+}
+
 function put(root: Group, material: Material, attrs: Record<string, BufferAttribute>, idx: Uint32Array, cast: boolean) {
   const g = new BufferGeometry();
   for (const [k, a] of Object.entries(attrs)) g.setAttribute(k, a);
@@ -62,10 +101,12 @@ function walls(root: Group, material: Material, d: GinzaData) {
   const idx = d.get('idx');
   const face = d.get('face');
   const grid = d.get('faceG');
+  const page = d.get('page');
+  const puv = d.get('uv');
   const N = p.length / 3;
   const F = face.length / 4;
   const at = (c: number, i: number) => p[c * N + i] * d.unit;
-  interface Block { pos: number[]; nor: number[]; uv: number[]; trim: number[]; skin: number[]; idx: number[] }
+  interface Block { pos: number[]; nor: number[]; uv: number[]; trim: number[]; photo: number[]; skin: number[]; idx: number[] }
   const blocks = new Map<string, Block>();
   let f = 0;
   let v0 = 0;
@@ -74,7 +115,7 @@ function walls(root: Group, material: Material, d: GinzaData) {
     f += step[w];
     const key = `${Math.floor(at(0, v0) / BLOCK)},${Math.floor(at(2, v0) / BLOCK)}`;
     let o = blocks.get(key);
-    if (!o) blocks.set(key, (o = { pos: [], nor: [], uv: [], trim: [], skin: [], idx: [] }));
+    if (!o) blocks.set(key, (o = { pos: [], nor: [], uv: [], trim: [], photo: [], skin: [], idx: [] }));
     const n = [0, 0, 0];
     for (let i = i0; i < i0 + nt[w] * 3; i += 3) {
       const [a, b, c] = [idx[i], idx[i + 1], idx[i + 2]].map((q) => [at(0, v0 + q), at(1, v0 + q), at(2, v0 + q)]);
@@ -94,6 +135,7 @@ function walls(root: Group, material: Material, d: GinzaData) {
       o.pos.push(x, y, z);
       o.nor.push(nx * 127, ny * 127, nz * 127);
       o.uv.push((x * nz - z * nx) / h - fu, y - fy);
+      o.photo.push(puv[i] / 65535, puv[N + i] / 65535, page[w]);
       o.trim.push(face[3 * F + f], fh, top - y);
       o.skin.push(face[f], face[F + f], face[2 * F + f]);
     }
@@ -106,6 +148,7 @@ function walls(root: Group, material: Material, d: GinzaData) {
       position: new BufferAttribute(new Float32Array(o.pos), 3),
       normal: new BufferAttribute(new Int8Array(o.nor.map(Math.round)), 3, true),
       at: new BufferAttribute(new Float32Array(o.uv), 2),
+      photo: new BufferAttribute(new Float32Array(o.photo), 3),
       trim: new BufferAttribute(new Float32Array(o.trim), 3),
       skin: new BufferAttribute(new Uint8Array(o.skin), 3, true),
     }, new Uint32Array(o.idx), true);
@@ -117,6 +160,7 @@ function windows(root: Group, material: Material, d: GinzaData) {
   const C = d.get('winC');
   const K = d.get('winK');
   const W = d.get('winF');
+  const H = d.get('winH');
   const face = d.get('face');
   const F = face.length / 4;
   const n = K.length;
@@ -151,7 +195,7 @@ function windows(root: Group, material: Material, d: GinzaData) {
         nor.set([Math.round(nx * 127), 0, Math.round(nz * 127)], j * 3);
         uv.set([w * s, h * t], j * 2);
         span.set([w, h], j * 2);
-        look[j] = K[i];
+        look[j] = K[i] + H[i] * 8;
         for (let q = 0; q < 3; q++) {
           tone[j * 3 + q] = C[q * n + i];
           skin[j * 3 + q] = face[q * F + W[i]];

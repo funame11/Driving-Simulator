@@ -49,10 +49,8 @@ export function buildGinza(m: Materials, data: GinzaData): World {
 
   ground(root, b, m, data, map);
   if (data.paint) paintedCity(root, k, data.paint);
-  else {
-    photoWalls(root, m, data);
-    windows(root, m, data);
-  }
+  else photoWalls(root, m, data);
+  windows(root, m, data);
   const bases = footings(data);
 
   // ---- 建物の足もと ----
