@@ -8,6 +8,8 @@ export interface MenuHost {
   change(kind: Change): void;
   start(): void;
   fullscreen(): void;
+  /** 走る前に、地図で目的地をえらぶ */
+  map(): void;
   /** 運転の途中で開いた設定を閉じる */
   closeSettings(): void;
   /** できたことのある練習か */
@@ -52,6 +54,7 @@ export class Menu {
   private lessons = h('div', { class: 'lessons', role: 'group', 'aria-label': '練習' });
   private name = h('h2');
   private tips = h('ol');
+  private goal = h('button', { class: 'togo', type: 'button', hidden: true }, svg(ICON.map), h('span'), svg(ICON.next));
   private warn = h('p', { class: 'warn', role: 'status', hidden: true });
   private pick: HTMLElement;
   private sheet: HTMLElement;
@@ -67,6 +70,7 @@ export class Menu {
   constructor(private s: Settings, private host: MenuHost, touch: boolean) {
     const f = (this.form = new Form(s, (k) => { host.change(k); this.sync(); }));
     this.go.addEventListener('click', () => host.start());
+    this.goal.addEventListener('click', () => host.map());
 
     this.tabs = PLACES.map((p) => h('button', { type: 'button', onclick: () => {
       if (s.place === p.id) return;
@@ -99,6 +103,8 @@ export class Menu {
         f.toggle('guide', '手順の案内', 'light'),
         f.toggle('ready', 'エンジンをかけた状態ではじめる', 'light'),
         f.toggle('traffic', '他の車を走らせる', 'traffic'),
+        f.toggle('miniMap', '走りながら小さい地図を出す', 'light'),
+        f.toggle('voice', 'ナビの案内を読み上げる', 'light'),
         f.range('volume', '音量', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
         f.range('fov', '視野の広さ', 46, 74, 2, (v) => `${v}°`),
         f.seg('quality', '画質', [['auto', '自動'], ['low', '軽い'], ['mid', '標準'], ['high', 'きれい']], 'quality'),
@@ -131,7 +137,7 @@ export class Menu {
     const full = touch && document.fullscreenEnabled ? h('button', { class: 'full', type: 'button', 'aria-label': '全画面にする', onclick: () => host.fullscreen() }, svg(ICON.full)) : null;
 
     this.side = h('div', { class: 'side' }, this.pick, this.sheet);
-    this.board = h('div', { class: 'board' }, h('div', {}, this.name, this.tips, this.warn));
+    this.board = h('div', { class: 'board' }, h('div', {}, this.name, this.tips, this.goal, this.warn));
     this.root = h('div', { class: 'start' }, this.board, this.side,
       h('div', { class: 'base' }, h('div', { class: 'conds' }, this.conds.car.b, this.conds.mood.b, this.conds.traffic.b, more.b), h('div', { class: 'gos' }, this.go, full)));
     this.setTouch(touch);
@@ -172,6 +178,13 @@ export class Menu {
     this.conds.mood.i.replaceChildren(svg(s.weather === 'rain' ? ICON.rain : s.time === 'night' ? ICON.moon : ICON.sun));
     text(this.conds.traffic.v, s.traffic ? '走らせる' : 'なし');
     this.conds.traffic.b.setAttribute('aria-pressed', String(s.traffic));
+  }
+
+  /** 地図のある場所で、目的地をえらぶボタンを出す */
+  setGoal(on: boolean, name = '') {
+    this.goal.hidden = !on;
+    text(this.goal.children[1], name ? `目的地：${name}` : '地図で目的地をえらぶ');
+    this.goal.classList.toggle('set', !!name);
   }
 
   /** 場所をえらび直すまで、お知らせを出しておく */
@@ -244,12 +257,13 @@ export class Menu {
         line('ペダル', '上のほうを押すほど深く踏み込みます。押したまま指を上下に動かすと、踏み具合を変えられます。'),
         line('シフト', 'ブレーキを踏みながら P・R・N・D を押します。'),
         line('左右の確認', '画面の上のミラーを押しているあいだ、そちらを見ます。景色を指でなぞって見回すこともできます。'),
+        line('地図', '小さい地図を押すと、大きい地図が開きます。行き先をえらぶと、曲がるところを案内します。'),
         line('装備', 'ライトやワイパー、パーキングブレーキは「装備」にまとまっています。'))
       : h('dl', {},
         row('W ↑', 'アクセル'), row('S ↓', 'ブレーキ'), row('A D ← →', 'ハンドル'), row('Shift', '一緒に押すと、深く踏む・速く回す'),
         row('1 2 3 4', 'シフト P・R・N・D'), row('Space', 'パーキングブレーキ'), row('B', 'シートベルト'), row('I', 'エンジンの始動と停止'),
         row('Q E', '左・右ウインカー'), row('Z C X', '左・右・うしろを見る'), row('Tab', '装備を開く'), row('H', 'ハザード'), row('L K', 'ライト、ハイビーム'), row('O', 'ワイパー'), row('G', 'ホーン'),
-        row('V', '視点の切り替え'), row('M', 'ドアミラーの表示'), row('Backspace', '出発位置に戻る'), row('Esc', '中断する')),
+        row('V', '視点の切り替え'), row('M', 'ドアミラーの表示'), row('N', '地図（銀座、足立〜野田、市街地）'), row('Backspace', '出発位置に戻る'), row('Esc', '中断する')),
       h('p', { class: 'note' }, touch ? '横向きに持つと、景色が広く見えます。' : 'マウスで景色をドラッグすると、見回せます。'));
   }
 }

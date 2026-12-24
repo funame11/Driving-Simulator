@@ -6,6 +6,7 @@ import type { P3 } from './builder';
 import { getQuality, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
+import { routeMap } from './route-map';
 import { overSides } from './route-over';
 import { profile, routeLanes } from './route-roads';
 import { buildTile, routeSignals, type Mouth, type Plan, type TileParts } from './route-tile';
@@ -192,6 +193,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   let sinceLamps = 0;
   const world: World = {
     id: 'route', name: '綾瀬〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
+    map: routeMap(ix, src),
     ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
     grid: {
       near(x, z, r, out) {

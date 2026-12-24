@@ -16,6 +16,10 @@ export interface Settings {
   /** 画面の左右上にドアミラーを表示 */
   sideMirrors: boolean;
   traffic: boolean;
+  /** 走りながら、小さい地図を出す（地図のある場所だけ） */
+  miniMap: boolean;
+  /** ナビの案内を読み上げる */
+  voice: boolean;
   volume: number;
   /** 発進までの手順を案内する */
   guide: boolean;
@@ -27,7 +31,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   car: 'compact', color: 0, place: 'school', spawn: 0, time: 'day', weather: 'clear', quality: 'auto', keyPedal: 0.45, autoCenter: false, aids: true,
-  sideMirrors: true, traffic: true, volume: 0.7, guide: true, ready: false, fov: 58, mirror: { left: [0, 0], right: [0, 0], room: [0, 0] },
+  sideMirrors: true, traffic: true, miniMap: true, voice: true, volume: 0.7, guide: true, ready: false, fov: 58, mirror: { left: [0, 0], right: [0, 0], room: [0, 0] },
 };
 
 const KEY = 'driving-simulator:v1';

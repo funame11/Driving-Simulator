@@ -2,12 +2,12 @@ import type { Vehicle } from '../physics/vehicle';
 import type { Settings } from '../settings';
 
 export type Action =
-  | 'belt' | 'engine' | 'parking' | 'light' | 'high' | 'wiper' | 'hazard' | 'view' | 'mirrors' | 'menu' | 'reset' | 'tools'
+  | 'belt' | 'engine' | 'parking' | 'light' | 'high' | 'wiper' | 'hazard' | 'view' | 'mirrors' | 'menu' | 'reset' | 'tools' | 'map'
   | 'P' | 'R' | 'N' | 'D' | 'blinkL' | 'blinkR';
 export type Look = 'none' | 'left' | 'right' | 'back';
 
 export const KEYS: Record<string, Action> = {
-  KeyB: 'belt', KeyI: 'engine', Space: 'parking', KeyL: 'light', KeyK: 'high', KeyO: 'wiper', KeyH: 'hazard', KeyV: 'view', KeyM: 'mirrors',
+  KeyB: 'belt', KeyI: 'engine', Space: 'parking', KeyL: 'light', KeyK: 'high', KeyO: 'wiper', KeyH: 'hazard', KeyV: 'view', KeyM: 'mirrors', KeyN: 'map',
   Escape: 'menu', Backspace: 'reset', Tab: 'tools', Digit1: 'P', Digit2: 'R', Digit3: 'N', Digit4: 'D', KeyQ: 'blinkL', KeyE: 'blinkR',
 };
 
