@@ -3,12 +3,17 @@ import { SRGBColorSpace, Texture, type WebGLRenderer } from 'three';
 // 国土交通省 PLATEAU（中央区 2025年度）から tools/ginza で作ったデータ。ビルドすると HTML の中に埋め込まれる。
 const files = import.meta.glob('../assets/ginza/*', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
 
+/** 試作：写真を使わない描き方。URL に ?paint を付けると切り替わる */
+const sketch = import.meta.glob('../assets/ginza-paint/paint.bin', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
+
 type Arr = Uint8Array | Uint16Array | Int16Array | Uint32Array;
 const KIND = { u1: Uint8Array, u2: Uint16Array, i2: Int16Array, u4: Uint32Array } as const;
 
 export interface GinzaData {
   /** 建物の写真。GPU へ送り終えたもの */
   pages: Texture[];
+  /** 写真を使わない描き方のデータ */
+  paint?: GinzaData;
   /** 座標の1目盛り [m] */
   unit: number;
   get(name: string): Arr;
@@ -41,6 +46,7 @@ let shape: GinzaData | null = null;
  */
 export async function loadGinza(renderer: WebGLRenderer, half: boolean): Promise<GinzaData> {
   shape ??= await parseGinza(ginzaBytes());
+  if (new URLSearchParams(location.search).has('paint')) return { ...shape, paint: await parseGinza(bytes(Object.values(sketch)[0])) };
   const list = Object.entries(files).filter(([p]) => p.endsWith('.webp')).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
   const pages: Texture[] = [];
   try {

@@ -4,6 +4,7 @@ import { LaneNet } from '../traffic/lanes';
 import { SignalSystem } from '../traffic/signals';
 import { Builder, linear, type P3 } from './builder';
 import type { GinzaData } from './ginza-data';
+import { paintedCity } from './ginza-paint';
 import { storefronts, type Base } from './ginza-fronts';
 import { buildLanes, kindOf, lateral, onWay, SIGNALS, WAYS, type Way } from './ginza-roads';
 import { Kit, WHITE, YELLOW } from './kit';
@@ -47,8 +48,12 @@ export function buildGinza(m: Materials, data: GinzaData): World {
   const k = new Kit(b, m, height);
 
   ground(root, b, m, data, map);
-  const bases = photoWalls(root, m, data);
-  windows(root, m, data);
+  if (data.paint) paintedCity(root, k, data.paint);
+  else {
+    photoWalls(root, m, data);
+    windows(root, m, data);
+  }
+  const bases = footings(data);
 
   // ---- 建物の足もと ----
   const near = new Map<number, Base[]>();
@@ -516,8 +521,8 @@ function sheetLoop(b: Builder, m: Materials, loop: XZ[]) {
   b.poly(m.solid, flatUp(loop).map(([x, z]): P3 => [x, CURB + 0.01, z]), { color: 0x2c2d2e, normal: [0, 1, 0] });
 }
 
-/** 写真を貼った壁。写真のページごとに1つの網目にまとめ、足もとの線を返す */
-function photoWalls(root: Group, m: Materials, data: GinzaData): (Base & { front: boolean })[] {
+/** 写真を貼った壁。写真のページごとに1つの網目にまとめる */
+function photoWalls(root: Group, m: Materials, data: GinzaData) {
   const wall = data.get('wall');
   const p = data.get('pos');
   const glazed = data.get('wallW');
@@ -582,7 +587,10 @@ function photoWalls(root: Group, m: Materials, data: GinzaData): (Base & { front
     mesh.receiveShadow = true;
     root.add(mesh);
   }
+}
 
+/** 建物の足もとの線 */
+function footings(data: GinzaData): (Base & { front: boolean })[] {
   const bp = data.get('baseP');
   const h = data.get('baseH');
   const f = data.get('baseF');
