@@ -17,6 +17,8 @@ npm test         # 車の動き・道路・他の車・操作のテスト
 
 `npm run dev` は同じネットワークのスマホからも開けます。
 
+`main` に入れると、GitHub Actions がテストとビルドを行い、GitHub Pages（https://funame11.github.io/Driving-Simulator/ ）に公開します。リポジトリの Settings → Pages で、Source を「GitHub Actions」にしておく必要があります。
+
 ## できること
 
 | | |
