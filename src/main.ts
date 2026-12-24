@@ -7,7 +7,7 @@ import { LESSONS, lessonAt } from './lessons';
 import { AutoQuality, guessQuality } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
-import { loadSettings, saveSettings } from './settings';
+import { DEFAULTS, escapeGinza, loadSettings, markGinza, saveSettings } from './settings';
 import { h } from './ui/dom';
 import { Hud, type Step } from './ui/hud';
 import type { Change } from './ui/form';
@@ -23,6 +23,7 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 
 function begin() {
   const s = loadSettings();
+  const escaped = escapeGinza(s);
   const controls = new Controls(s);
   const sound = new Sound();
   const session = new Session(canvas);
@@ -55,6 +56,7 @@ function begin() {
   const menu = new Menu(s, { change, start, fullscreen, closeSettings, done: (p, spot) => !!records.get(p, spot) }, coarse);
   const paused = new Pause(s, { change, resume, restart, lessons, settings });
   const result = new Result({ again: restart, next: nextLesson, lessons, resume });
+  if (escaped) menu.notice(escaped);
   const loading = h('div', { class: 'loading first', role: 'status' }, '読み込んでいます');
   ui.append(hud.root, pad.root, menu.root, paused.root, result.root, loading);
   document.body.dataset.off = '';
@@ -74,6 +76,24 @@ function begin() {
       loading.classList.remove('first');
     });
     return queue;
+  }
+
+  /** 場所を作る。銀座を読み込めなかったら、教習所に切り替える */
+  async function world(keep = false) {
+    if (s.place === 'ginza') markGinza('try');
+    try {
+      await session.loadWorld(s, keep);
+    } catch (e) {
+      if (s.place !== 'ginza') throw e;
+      console.error(e);
+      s.place = DEFAULTS.place;
+      s.spawn = 0;
+      saveSettings(s);
+      await session.loadWorld(s);
+      cold();
+      go('start');
+      menu.notice('この端末では銀座を読み込めませんでした。教習所に切り替えました。');
+    }
   }
 
   function cold() {
@@ -99,10 +119,10 @@ function begin() {
 
   function change(kind: Change) {
     saveSettings(s);
-    if (kind === 'place') void busy(async () => { await session.loadWorld(s); cold(); });
+    if (kind === 'place') void busy(async () => { await world(); cold(); });
     else if (kind === 'quality') {
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
-      void busy(() => { session.setQuality(quality.level); return session.loadWorld(s, true); });
+      void busy(() => { session.setQuality(quality.level); return world(true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
     else if (kind === 'spawn') { session.loadCar(s); cold(); layout(); }
     else if (kind === 'mood') session.loadMood(s);
@@ -321,7 +341,13 @@ function begin() {
   ui.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') controls.device = 'touch'; }, true);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause();
+    if (s.place === 'ginza') markGinza(document.hidden ? 'ok' : 'try');
+  });
+  addEventListener('pagehide', () => { if (s.place === 'ginza') markGinza('ok'); });
+  // 写真は GPU へ送ったあと手放しているので、描画の仕組みが作り直されたら場所ごと読み直す
+  canvas.addEventListener('webglcontextrestored', () => void busy(() => world(true)));
 
   session.onImpact = (label, speed) => {
     sound.bump(speed);
@@ -485,7 +511,7 @@ function begin() {
     if (change === 'ratio') layout();
     else if (change === 'level') {
       session.setQuality(quality.level);
-      void busy(() => session.loadWorld(s, true));
+      void busy(() => world(true));
       return;
     }
     tick(Math.min(raw, 0.06));
@@ -546,7 +572,7 @@ function begin() {
   session.setQuality(quality.level);
   session.fov = s.fov;
   void busy(async () => {
-    if (!session.world) await session.loadWorld(s);
+    if (!session.world) await world();
     cold();
   }).then(() => requestAnimationFrame(frame));
 }

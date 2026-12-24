@@ -22,6 +22,9 @@ export function rng(seed: number) {
   };
 }
 
+/** スマホやタブレット。画面が小さく、使えるメモリーも少ない */
+export const HAND = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
 export interface MatOptions {
   color?: number;
   map?: Texture | null;
@@ -79,6 +82,12 @@ export function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingCon
   t.colorSpace = SRGBColorSpace;
   t.anisotropy = 8;
   if (repeat) t.wrapS = t.wrapT = RepeatWrapping;
+  return t;
+}
+
+/** 描き直さない絵。GPU へ送ったら、描いた紙を手放してメモリーを空ける */
+function once(t: CanvasTexture) {
+  t.onUpdate = () => { t.image.width = t.image.height = 0; };
   return t;
 }
 
@@ -314,7 +323,10 @@ export class Materials {
     let m = this.facades.get(key);
     if (m) return m;
     const tex = (pass: 'color' | 'surface' | 'light') => {
-      const t = canvasTexture(w, h, (g) => {
+      // 大きな絵は、画面の小さい端末では半分の細かさで描く
+      const k = HAND && (w > 1024 || (w === 1024 && pass !== 'color')) ? 0.5 : 1;
+      const t = canvasTexture(w * k, h * k, (g) => {
+        g.scale(k, k);
         if (pass !== 'color') {
           g.fillStyle = pass === 'surface' ? '#00d900' : '#000';
           g.fillRect(0, 0, w, h);
@@ -322,7 +334,7 @@ export class Materials {
         draw(g, pass);
       }, true);
       if (pass === 'surface') t.colorSpace = '';
-      return t;
+      return once(t);
     };
     m = this.own(mat({ map: tex('color'), vertexColors: true, surface: quality === 'low' ? null : tex('surface'), rough: quality === 'low' ? 0.8 : 1, metal: quality === 'low' ? 0 : 1, emissive: 0xffffff, emissiveMap: tex('light'), env: 1.1 }));
     this.lit(m);
@@ -331,21 +343,9 @@ export class Materials {
   }
 
   /** 実在の建物の写真を貼った壁。夜は、暗く写っている窓のところに明かりをともす */
-  cityPhoto(im: HTMLImageElement | null) {
-    let map: Texture | null = null;
-    if (im) {
-      // 軽い画質では、半分の大きさにしてメモリーを節約する
-      if (quality === 'low') map = canvasTexture(im.width / 2, im.height / 2, (g) => g.drawImage(im, 0, 0, im.width / 2, im.height / 2));
-      else {
-        map = new Texture(im);
-        map.colorSpace = SRGBColorSpace;
-        map.anisotropy = 8;
-      }
-      map.flipY = false;
-      map.needsUpdate = true;
-    }
+  cityPhoto(map: Texture | null) {
     // 近くで見たときの、塗り壁や石の細かい肌
-    const grain = photo('plaster');
+    const grain = this.wall.map;
     const m = this.own(shade(mat({ map, color: map ? 0xffffff : 0x9a9a98, rough: 0.8, metal: 0, env: 1, emissive: 0xffffff }), 'city', {
       uniforms: { grain: { value: grain } },
       head: 'uniform sampler2D grain;\nvarying float vKind;\nvarying float vGlazed;',
@@ -466,7 +466,7 @@ export class Materials {
   sign(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
     let m = this.signs.get(key);
     if (!m) {
-      const map = canvasTexture(w, h, (g) => draw(g, w, h));
+      const map = once(canvasTexture(w, h, (g) => draw(g, w, h)));
       const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
       x.emissiveIntensity = 0.12 + this.night * 0.35;
       x.userData.sign = true;
@@ -486,7 +486,7 @@ export class Materials {
   decal(key: string, size: number, draw: (g: CanvasRenderingContext2D) => void) {
     let m = this.signs.get(`d:${key}`) as Lit | undefined;
     if (!m) {
-      m = this.own(mat({ map: canvasTexture(size, size, draw), vertexColors: true, transparent: true, depthWrite: false, rough: 0.85, layer: 1 }));
+      m = this.own(mat({ map: once(canvasTexture(size, size, draw)), vertexColors: true, transparent: true, depthWrite: false, rough: 0.85, layer: 1 }));
       this.signs.set(`d:${key}`, m);
     }
     return m;

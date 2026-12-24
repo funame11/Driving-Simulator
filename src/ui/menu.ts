@@ -46,6 +46,7 @@ export class Menu {
   private lessons = h('div', { class: 'lessons', role: 'group', 'aria-label': '練習' });
   private name = h('h2');
   private tips = h('ol');
+  private warn = h('p', { class: 'warn', role: 'status', hidden: true });
   private pick: HTMLElement;
   private sheet: HTMLElement;
   private sheetTitle = h('h1', { tabindex: -1 });
@@ -65,6 +66,7 @@ export class Menu {
       if (s.place === p.id) return;
       s.place = p.id;
       s.spawn = 0;
+      this.warn.hidden = true;
       this.sync();
       this.lessons.scrollTop = 0;
       host.change('place');
@@ -123,7 +125,7 @@ export class Menu {
     const full = touch && document.fullscreenEnabled ? h('button', { class: 'full', type: 'button', 'aria-label': '全画面にする', onclick: () => host.fullscreen() }, svg(ICON.full)) : null;
 
     this.side = h('div', { class: 'side' }, this.pick, this.sheet);
-    this.board = h('div', { class: 'board' }, h('div', {}, this.name, this.tips));
+    this.board = h('div', { class: 'board' }, h('div', {}, this.name, this.tips, this.warn));
     this.root = h('div', { class: 'start' }, this.board, this.side,
       h('div', { class: 'base' }, h('div', { class: 'conds' }, this.conds.car.b, this.conds.mood.b, this.conds.traffic.b, more.b), h('div', { class: 'gos' }, this.go, full)));
     this.setTouch(touch);
@@ -162,6 +164,12 @@ export class Menu {
     this.conds.mood.i.replaceChildren(svg(s.weather === 'rain' ? ICON.rain : s.time === 'night' ? ICON.moon : ICON.sun));
     text(this.conds.traffic.v, s.traffic ? '走らせる' : 'なし');
     this.conds.traffic.b.setAttribute('aria-pressed', String(s.traffic));
+  }
+
+  /** 場所をえらび直すまで、お知らせを出しておく */
+  notice(message: string) {
+    text(this.warn, message);
+    this.warn.hidden = false;
   }
 
   private open(p: Page) {
