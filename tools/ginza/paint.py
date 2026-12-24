@@ -1,11 +1,12 @@
-# 写真から、壁の色・仕上げ・窓の並びだけを読み取る。写真そのものは書き出さない
+# 写真から壁の色・仕上げ・窓の並びを読み取り、近くで描く壁のもとにする。写真は、遠くから見せるための粗いものだけを書き出す。
+# pack.py が作った地面や標示のデータ（pack.bin）に足して、ginza.bin と ginza-*.webp にする
 import pickle,numpy as np,cv2,json,struct,gzip,sys,os,time
 from collections import defaultdict
 from shapely.geometry import Polygon,box
 from shapely.ops import unary_union
 from shapely.prepared import prep
 import shapely
-O='../../.ginza/out/';OUT=sys.argv[1];t0=time.time()
+O='../../.ginza/out/';OUT=sys.argv[1]+'/ginza.bin';t0=time.time()
 if os.path.exists(O+'lite.pkl'):R,W,E=pickle.load(open(O+'lite.pkl','rb'))
 else:
     R=pickle.load(open(O+'walls.pkl','rb'));Z=pickle.load(open(O+'walls_full.pkl','rb'));X={x[0]:x[1] for x in pickle.load(open(O+'fixed.pkl','rb'))};E=[]
@@ -90,7 +91,7 @@ wx=np.c_[W[:,0]+W[:,3]/2,W[:,1]+W[:,5]/2,W[:,2]+W[:,4]/2]
 EB=defaultdict(list)
 for e in E:EB[e['b']].append(e)
 rows=[];walls=[];stat=defaultdict(int)
-FIN=dict(stone=0,tile=1,concrete=2,metal=3,brick=4,glass=5,plaster=6,rib=7,lattice=8)
+FIN=dict(stone=0,tile=1,concrete=2,metal=3,brick=4,glass=5,plaster=6,rib=7,lattice=8,panel=9)
 LAND={863:'wako',1571:'mitsukoshi',1648:'place',1719:'sanai'}
 for gi,g in enumerate(G):
     rs=np.random.default_rng(g['b']*7+1)
@@ -140,6 +141,7 @@ for gi,g in enumerate(G):
     elif L>.62:fin=['tile','metal','plaster','stone'][rs.integers(4)]
     else:fin=['concrete','metal','tile','stone'][rs.integers(4)]
     
+    if style=='blank' and land!='wako' and g['A']>45 and H>9 and min(r['d'] for r in g['w'])<60:fin='rib' if vv>hv or rs.random()<.35 else 'panel'
     g.update(skin=c,fin=FIN[fin],fh=fh,style=style);stat[style]+=1;stat['f:'+fin]+=1
     if style in('blank','lattice') or g['b']==1571 and g['n']@[-.72,.7]>.98:continue
     # ---- 窓を並べる。壁の外にはみ出す窓は置かない ----
@@ -175,8 +177,8 @@ for gi,g in enumerate(G):
     if land=='wako' and wd>3:
         n=max(1,round(wd/3.1))
         for i in range(n):
-            x=g['u0']+(i+.5)*wd/n-.95
-            if free(x,5.3,1.9,3.5):rows.append((gi,x,5.3,1.9,3.5,tint))
+            ww2=wd/n-.7;x=g['u0']+(i+.5)*wd/n-ww2/2
+            rows.append((gi,x,5.35,ww2,3.45,tint))
         base=10.4
     if len(D)>=3 and style=='punch':
         # 読み取れた窓の行と列を延ばし、抜けているところを埋める
@@ -234,8 +236,8 @@ add('wallF',np.diff(np.array([0]+WF)),'<i2');add('wallV',VN,'<u2');add('wallT',T
 X=[];
 for gi,x,y,w,h,_ in rows:
     g=G[gi];p=g['n']*g['o']+g['t']*x;X.append([p[0],y,p[1],g['t'][0]*w,g['t'][1]*w,h])
-add('winP',np.round(np.array(X)*Q).T.ravel(),'<i2');add('winF',[r[0] for r in rows],'<u2');add('winC',np.round(np.array([r[5] for r in rows])*255).T.ravel(),'<u1')
-LK=dict(punch=0,ribbon=1,curtain=2,slit=3);add('winK',[LK[G[r[0]]['style']] for r in rows],'<u1')
+add('fillP',np.round(np.array(X)*Q).T.ravel(),'<i2');add('fillF',[r[0] for r in rows],'<u2');add('fillC',np.round(np.array([r[5] for r in rows])*255).T.ravel(),'<u1')
+LK=dict(punch=0,ribbon=1,curtain=2,slit=3);add('fillK',[LK[G[r[0]]['style']] for r in rows],'<u1')
 cap=[]
 for g in G:
     if g['roof'] or g['A']<30 or g['u1']-g['u0']<1.5 or g['y1']-g['y0']<4 or min(r['d'] for r in g['w'])>60:continue
@@ -247,7 +249,13 @@ for g in G:
 for g in G:
     if g['b']!=863 or g['roof'] or g['u1']-g['u0']<3:continue
     e=[g['n']*g['o']+g['t']*q for q in(g['u0']-.3,g['u1']+.3)];L=[]
-    if g['y0']<1:L=[(9.7,.55,1.1),(9.25,.3,.7),(26.0,.35,.7),(26.5,.4,1.3)]
+    street=g['n']@[.7,.7]>-.1
+    if g['y0']<1 and street:L=[(4.95,.32,1.9),(9.7,.55,1.1),(9.25,.3,.7),(26.0,.35,.7),(26.5,.4,1.3)]
+    if L:
+        # 手すり
+        o=g['n']*.8;f=lambda u:g['n']*g['o']+g['t']*u+o;sk=np.clip(g['skin']*1.02,0,1)*5
+        cap.append([*f(g['u0']-.1),*f(g['u1']+.1),6.1,*sk,.16,.24])
+        for u in np.arange(g['u0']+.1,g['u1'],.42):cap.append([*f(u),*f(u),5.27,*sk,.83,.13])
     elif g['y1']>38:L=[(32.4,.4,.7),(38.7,.5,1.0)]
     for y,h,dp in L:cap.append([*e[0],*e[1],y,*np.clip(g['skin']*1.02,0,1)*5,h,dp])
 print('caps',len(cap));add('cap',np.round(np.array(cap)*Q).T.ravel(),'<i2')
@@ -268,11 +276,15 @@ for r in sorted(T,key=lambda r:(-r['ph'].shape[0],-r['ph'].shape[1])):
     else:pages.append(Page());i=len(pages)-1;at=pages[i].put(w,h)
     r['pg']=i;pages[i].img[at[1]:at[1]+h,at[0]:at[0]+w]=im;r['uv']=np.c_[at[0]+2+r['q'][:,0]*(w-4),at[1]+2+(1-r['q'][:,1])*(h-4)]/S
 D_=os.path.dirname(OUT);[os.remove(D_+'/'+f) for f in os.listdir(D_) if f.endswith('.webp')];tot=0
-for i,p in enumerate(pages):f=f'{D_}/paint-{i}.webp';cv2.imwrite(f,p.img,[cv2.IMWRITE_WEBP_QUALITY,62]);tot+=os.path.getsize(f)
+for i,p in enumerate(pages):f=f'{D_}/ginza-{i}.webp';cv2.imwrite(f,p.img,[cv2.IMWRITE_WEBP_QUALITY,62]);tot+=os.path.getsize(f)
 print('pages',len(pages),'last y',pages[-1].y,'webp',tot)
 WR=[r for g in G for r in g['w']]
 add('page',[(r['pg']+(8 if r.get('w') else 0)) if 'pg' in r else 255 for r in WR],'<u1');add('uv',np.round(np.concatenate([r['uv'] if 'uv' in r else np.zeros((len(r['v']),2)) for r in WR])*65535).T.ravel(),'<u2')
-add('winH',[int(any('pg' in r for r in G[x[0]]['w'])) for x in rows],'<u1')
+add('fillH',[int(any('pg' in r for r in G[x[0]]['w'])) for x in rows],'<u1')
+# ---- 地面・標示・読み取った窓は pack.py のものをそのまま使う ----
+raw=gzip.open(O+'pack.bin').read();n0=struct.unpack('<I',raw[:4])[0];h0=json.loads(raw[4:4+n0]);assert abs(h0['unit']-1/Q)<1e-9
+for k,(t,o,c) in h0['arrays'].items():
+    if k not in('wall','wallW','pos','uv','idx'):assert k not in arr,k;add(k,np.frombuffer(raw,'<'+t,c,4+n0+o),'<'+t)
 head={'unit':1/Q,'arrays':{}};blob=b''
 for k,(a,t) in arr.items():
     x=a.astype(t).tobytes();blob+=b'\0'*(-len(blob)%4);head['arrays'][k]=[t[1:],len(blob),a.size];blob+=x

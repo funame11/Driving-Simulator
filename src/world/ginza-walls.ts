@@ -6,10 +6,10 @@ import type { Kit } from './kit';
 const BLOCK = 120;
 
 /** 近くは色・仕上げ・窓の並びから描き、遠くは写真で見せる街並み。写真から読み取った窓は、別に置いてある */
-export function paintedCity(root: Group, k: Kit, d: GinzaData) {
+export function cityWalls(root: Group, k: Kit, d: GinzaData) {
   const { b, m } = k;
   walls(root, m.cityWall(d.pages), d);
-  windows(root, m.cityWindow(true), d);
+  fillers(root, m.cityWindow(true), d);
   const cap = d.get('cap');
   const n = cap.length / 10;
   const at = (c: number, i: number) => cap[c * n + i] * d.unit;
@@ -155,12 +155,13 @@ function walls(root: Group, material: Material, d: GinzaData) {
   }
 }
 
-function windows(root: Group, material: Material, d: GinzaData) {
-  const P = d.get('winP');
-  const C = d.get('winC');
-  const K = d.get('winK');
-  const W = d.get('winF');
-  const H = d.get('winH');
+/** 写真からは読み取れなかった窓。近くだけに見せる */
+function fillers(root: Group, material: Material, d: GinzaData) {
+  const P = d.get('fillP');
+  const C = d.get('fillC');
+  const K = d.get('fillK');
+  const W = d.get('fillF');
+  const H = d.get('fillH');
   const face = d.get('face');
   const F = face.length / 4;
   const n = K.length;

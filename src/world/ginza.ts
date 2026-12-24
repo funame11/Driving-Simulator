@@ -4,7 +4,7 @@ import { LaneNet } from '../traffic/lanes';
 import { SignalSystem } from '../traffic/signals';
 import { Builder, linear, type P3 } from './builder';
 import type { GinzaData } from './ginza-data';
-import { paintedCity } from './ginza-paint';
+import { cityWalls } from './ginza-walls';
 import { storefronts, type Base } from './ginza-fronts';
 import { buildLanes, kindOf, lateral, onWay, SIGNALS, WAYS, type Way } from './ginza-roads';
 import { Kit, WHITE, YELLOW } from './kit';
@@ -32,7 +32,7 @@ const COVERS: { a: [XZ, XZ]; b: [XZ, XZ]; walls: boolean }[] = [
   { a: [[55.4, 143.8], [64, 143.8]], b: [[49.4, 257.7], [57.9, 257.7]], walls: true },
 ];
 
-/** 銀座四丁目のまわり。道路・建物の形と壁の写真は国土交通省 PLATEAU、一方通行と信号は OpenStreetMap */
+/** 銀座四丁目のまわり。道路・建物の形と写真は国土交通省 PLATEAU、一方通行と信号は OpenStreetMap */
 export function buildGinza(m: Materials, data: GinzaData): World {
   const root = new Group();
   const b = new Builder(150);
@@ -48,8 +48,7 @@ export function buildGinza(m: Materials, data: GinzaData): World {
   const k = new Kit(b, m, height);
 
   ground(root, b, m, data, map);
-  if (data.paint) paintedCity(root, k, data.paint);
-  else photoWalls(root, m, data);
+  cityWalls(root, k, data);
   windows(root, m, data);
   const bases = footings(data);
 
@@ -517,74 +516,6 @@ const flatUp = (loop: XZ[]): XZ[] => {
 
 function sheetLoop(b: Builder, m: Materials, loop: XZ[]) {
   b.poly(m.solid, flatUp(loop).map(([x, z]): P3 => [x, CURB + 0.01, z]), { color: 0x2c2d2e, normal: [0, 1, 0] });
-}
-
-/** 写真を貼った壁。写真のページごとに1つの網目にまとめる */
-function photoWalls(root: Group, m: Materials, data: GinzaData) {
-  const wall = data.get('wall');
-  const p = data.get('pos');
-  const glazed = data.get('wallW');
-  const uv = data.get('uv');
-  const idx = data.get('idx');
-  const N = p.length / 3;
-  const sum = new Map<number, [number, number]>();
-  for (let i = 0; i < wall.length; i += 3) {
-    const s = sum.get(wall[i]) ?? [0, 0];
-    s[0] += wall[i + 1];
-    s[1] += wall[i + 2] * 3;
-    sum.set(wall[i], s);
-  }
-  const out = new Map([...sum].map(([page, [nv, ni]]) => [page, { pos: new Float32Array(nv * 3), nor: new Float32Array(nv * 3), uv: new Float32Array(nv * 2), kind: new Float32Array(nv), idx: new Uint32Array(ni), v: 0, i: 0 }]));
-  let v0 = 0;
-  let i0 = 0;
-  for (let w = 0; w < wall.length; w += 3) {
-    const o = out.get(wall[w])!;
-    const nv = wall[w + 1];
-    const ni = wall[w + 2] * 3;
-    // 1枚の壁は平らなので、三角形の向きを足し合わせて法線にする
-    let nx = 0;
-    let ny = 0;
-    let nz = 0;
-    const at = (i: number, c: number) => p[c * N + v0 + idx[i]] * data.unit;
-    for (let i = i0; i < i0 + ni; i += 3) {
-      const [ax, ay, az] = [at(i, 0), at(i, 1), at(i, 2)];
-      const [bx, by, bz] = [at(i + 1, 0) - ax, at(i + 1, 1) - ay, at(i + 1, 2) - az];
-      const [cx, cy, cz] = [at(i + 2, 0) - ax, at(i + 2, 1) - ay, at(i + 2, 2) - az];
-      nx += by * cz - bz * cy;
-      ny += bz * cx - bx * cz;
-      nz += bx * cy - by * cx;
-    }
-    const l = Math.hypot(nx, ny, nz) || 1;
-    // 同じ平面の上にある壁は、同じ仕上げにする
-    const plane = Math.round((nx * at(i0, 0) + nz * at(i0, 2)) / l) * 0.618 + Math.round((Math.atan2(nz, nx) * 12) / Math.PI) * 0.377;
-    // 窓を別に作ってある壁は 2 を足して、写真の暗いところに明かりをともさないようにする
-    const kind = plane - Math.floor(plane) + (glazed[w / 3] ? 2 : 0);
-    for (let i = 0; i < nv; i++) {
-      const j = o.v + i;
-      o.kind[j] = kind;
-      for (let c = 0; c < 3; c++) o.pos[j * 3 + c] = p[c * N + v0 + i] * data.unit;
-      o.nor.set([nx / l, ny / l, nz / l], j * 3);
-      o.uv[j * 2] = uv[v0 + i] / 65535;
-      o.uv[j * 2 + 1] = uv[N + v0 + i] / 65535;
-    }
-    for (let i = 0; i < ni; i++) o.idx[o.i + i] = idx[i0 + i] + o.v;
-    o.v += nv;
-    o.i += ni;
-    v0 += nv;
-    i0 += ni;
-  }
-  for (const [page, o] of out) {
-    const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(o.pos, 3));
-    g.setAttribute('normal', new BufferAttribute(o.nor, 3));
-    g.setAttribute('uv', new BufferAttribute(o.uv, 2));
-    g.setAttribute('kind', new BufferAttribute(o.kind, 1));
-    g.setIndex(new BufferAttribute(o.idx, 1));
-    const mesh = new Mesh(g, m.cityPhoto(data.pages[page] ?? null));
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    root.add(mesh);
-  }
 }
 
 /** 建物の足もとの線 */
