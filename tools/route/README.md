@@ -2,7 +2,7 @@
 
 `public/route` の中身を、公開されている地図から作る道具です。ゲームを動かすだけなら、いりません。いま入っているのは、綾瀬駅から七光台駅までの全線（約 27 km）と、足立区の国道4号より東側（約 22 km²）です。
 
-必要なもの：Python 3（`numpy scipy shapely opencv-python-headless mapbox_earcut mapbox_vector_tile DracoPy`）と、`npm ci` を済ませた Node.js、空き容量 4.5 GB ほど。途中のファイルは、リポジトリの直下の `.route/` に置かれます。
+必要なもの：Python 3（`numpy scipy shapely opencv-python-headless mapbox_earcut mapbox_vector_tile DracoPy duckdb`）と、`npm ci` を済ませた Node.js、空き容量 4.5 GB ほど。途中のファイルは、リポジトリの直下の `.route/` に置かれます。
 
 ```sh
 cd tools/route
@@ -11,6 +11,7 @@ python3 plateau.py                    # 建物の実際の高さ・階数・用�
 python3 roads.py                      # 地図の升目に分かれた道路・水面・建物の形をつなぐ
 python3 build.py ../../public/route   # 区画に分けて書き出す（約15分。`--fill` で建物から、`--tiles` で書き出しだけ、`--index` で一覧だけをやり直す）
 python3 walls.py ../../public/route   # 遠くで見せる建物の写真を足す（約1.1 GB。build.py を動かしたら、必ずこれも動かす）
+python3 signs.py ../../public/route   # 看板・駅名・標識・町名・街路樹を足す（約1分。build.py と walls.py のあとに、必ず動かす）
 node map.mjs ../../public/route       # 地図の画面の下絵を作る（数秒。これも build.py のあとに動かす）
 ```
 
@@ -22,6 +23,10 @@ node map.mjs ../../public/route       # 地図の画面の下絵を作る（数�
 - `height.py` 標高から、道の勾配・土手・橋・川底の高さを決める。橋へ上る坂と側道が並ぶところは、1 m ごとの升目で段差を表す
 - `build.py` 建物、木、塀、駐車場、地面の写真をまとめ、区画ごとに書き出す
 - `walls.py` 写真つきの建物を、`build.py` の建物に対応づけて、写真を縮めて明るさをそろえる。写真が公開されているのは、ほとんどが北千住駅と綾瀬駅のまわり
+- `signs.py` 名前と標識をまとめて書く。最後に「抜けの検査」として、名前のない店・行き先のない標識などの数を出す（`.route/gaps.json` にも残る）
+- `overture.py` Overture Maps のいちばん新しい版から、作る範囲の店・道・町・駅を取り寄せる。取り直すときは `python3 overture.py`
+- `places.py` OpenStreetMap と Overture の同じ店を1つにまとめ、なくなった店や店名でないものを除いて、建物に割り当てる
+- `dest.py` 案内標識の行き先を、道を先までたどって選ぶ
 - `map.mjs` 区画のファイルから、道・建物・水面を 2 m に1マスの絵にして、1つにまとめる
 
 書き出すファイル：
@@ -30,6 +35,7 @@ node map.mjs ../../public/route       # 地図の画面の下絵を作る（数�
 - `列_行.bin` 区画の形（gzip。並びは `ginza.bin` と同じ `[見出しの長さ u32][見出し JSON][配列…]`）
 - `列_行.webp` 区画の地面の写真（50 cm に1点）
 - `列_行.wall.bin` `列_行.wall.webp` 遠くで見せる建物の形と写真（ある区画だけ）
+- `names.bin` 看板・駅名・標識・町名・街路樹（gzip した JSON）
 - `map.bin` 地図の画面の下絵（gzip）
 
 座標の原点は北緯 35.87 度・東経 139.84 度で、x が東、z が南、単位は m です。読み方は `src/world/route-data.ts` にあります。

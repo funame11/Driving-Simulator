@@ -172,7 +172,7 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   yield;
   for (const [pts, w] of P.ix.bridges) smallBridge(P, pts, w, t, k, colliders, inside);
   for (const [x, z, kind, name] of P.ix.stops) if (kind === 'bus_stop' && inside(x, z)) busStop(x, z, name, k, t, board, colliders, free);
-  for (const n of P.ix.nodes) if (n.end && inside(n.x, n.z)) deadEnd(P, P.ix.nodes.indexOf(n), k, colliders);
+  for (const n of P.ix.nodes) if (n.end && inside(n.x, n.z)) { deadEnd(P, P.ix.nodes.indexOf(n), k, colliders); yield; }
   yield* railway(P, t, k, inside);
   yield* buildOver(P.over, t, k, colliders, inside);
   yield* fences(t, k, colliders, (x, z) => P.nearMain(x, z) < 26 && fronts.some(([a, b]) => Math.hypot(a - x, b - z) < 16) && walls.some((c) => Math.hypot(c.x - x, c.z - z) < Math.hypot(c.hx, c.hz) + 2));

@@ -121,12 +121,12 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
       const H = works(k, parts, face, r, tone(roof), tall);
       if (list.length) crown(sheet, faces(k, m.x, m.y, m.z, m.w, m.d, face).front, m.w, H, list[0]);
     }
-    else if (kind === BLOCK || kind === STORE || kind === FLAT) block(k, parts, face, floors, tall, kind === STORE, name, r, paint, dress);
+    else if (kind === BLOCK || kind === STORE || kind === FLAT) yield* block(k, parts, face, floors, tall, kind === STORE, name, r, paint, dress);
     else if (kind === SCHOOL) {
       school(k, parts, face, floors, r);
       if (list.length) crown(sheet, sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), Math.max(0, turn)), turn % 2 ? m.d : m.w, floors * 3.5 + 0.7, list[0]);
     }
-    else if (kind === STATION) station(k, parts, face, name);
+    else if (kind === STATION) station(k, parts, face, list.find((q) => q.kind === 50)?.name ?? '駅');
     else if (kind === CANOPY) canopy(k, m, face, tone(roof));
     else for (const p of parts) wing(k, p, face, kind === SHED ? 2.3 + r() * 0.4 : 3 * floors, tone(roof), r, kind === SHED);
     yield;
@@ -269,13 +269,14 @@ function works(k: Kit, parts: Part[], rot: number, r: () => number, roof: number
 }
 
 /** 事務所や3階建ての家など、平らな屋根の箱型の建物。store なら1階が店 */
-function block(k: Kit, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number, paint: number | undefined, { sheet, list, street }: Dress) {
+function* block(k: Kit, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number, paint: number | undefined, { sheet, list, street }: Dress): Generator<void> {
+  const len0 = (p: Part, j: number) => (j % 2 ? p.d : p.w);
   const color = paint ?? sideColor(r);
   const wall = pick(r, [k.m.wall, siding(k), tiles(k), tiles(k)]);
   const open = openings(k);
   // 横に長い窓の並ぶ事務所と、窓が1つずつの建物
   const strip = Math.max(floors, tall / 4) > 2 && r() < 0.4;
-  parts.forEach((p, i) => {
+  for (const [i, p] of parts.entries()) {
     const H = tall ? Math.max(3, tall - 0.4) * (i && p.w * p.d < 40 ? 0.75 : 1) : floors * 3.1 + 0.5;
     // 階数の記録が高さと合わない建物は、高さから数える
     const n = H / floors > 4.6 ? Math.round(H / 3.5) : Math.max(1, Math.min(floors, Math.round(H / 2.7)));
@@ -283,8 +284,10 @@ function block(k: Kit, parts: Part[], rot: number, floors: number, tall: number,
     const f = hall(k, p, rot, H, color, r, wall);
     // 店の入る面。名前のある施設の向き、なければ大通りの向き
     const face = i ? -1 : list.length ? 0 : street >= 0 ? street : store ? 0 : -1;
-    [f.front, f.right, f.back, f.left].forEach((q, j) => {
-      const len = j % 2 ? p.d : p.w;
+    for (const [j, q] of [f.front, f.right, f.back, f.left].entries()) {
+      // 大きな建物は、1面ずつ作る
+      if (len0(p, j) * H > 250) yield;
+      const len = len0(p, j);
       const row = j === face;
       const show = row || j === street;
       if (strip && show && n > 1) {
@@ -294,8 +297,11 @@ function block(k: Kit, parts: Part[], rot: number, floors: number, tall: number,
           q.box(k.m.wall, 0, v * fh - 0.1, len + 0.08, 0.3, 0.1, dim(color, 0.86), 0, false);
         }
       } else relief(k, q, len, H, n, color, r, true, row ? 1 : 0, show);
-      if (!row) return;
-      if (list.length || !name || j) return frontage(k, sheet, q, len, Math.min(fh, 3.5), H, list, r);
+      if (!row) continue;
+      if (list.length || !name || j) {
+        frontage(k, sheet, q, len, Math.min(fh, 3.5), H, list, r);
+        continue;
+      }
       const w = p.w * 0.86;
       const m = Math.max(1, Math.round(w / 6));
       for (let u = 0; u < m; u++) q.quad(shopfronts(k), ((u + 0.5) / m - 0.5) * w, 0.06, w / m - 0.25, Math.min(2.5, fh - 0.6), 0.05, FRONT(0, w / m - 0.25, r));
@@ -303,8 +309,8 @@ function block(k: Kit, parts: Part[], rot: number, floors: number, tall: number,
       q.box(k.m.metal, 0, fh - 0.5, w, 0.6, 0.35, parseInt(bg.slice(1), 16));
       const [px, py, pz] = q.at(0, fh - 0.47, 0.37);
       k.plate(name, bg, fg, px, py, pz, rot, Math.min(w * 0.7, name.length * 0.6), 0.52);
-    });
-  });
+    }
+  }
 }
 
 function school(k: Kit, parts: Part[], rot: number, floors: number, r: () => number) {

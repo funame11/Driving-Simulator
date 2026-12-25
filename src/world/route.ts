@@ -8,6 +8,7 @@ import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type Til
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
 import { overSides } from './route-over';
+import { realView, routeLatLon } from './real';
 import { NO_NAMES, parseNames } from './route-signs';
 import { profile, routeLanes } from './route-roads';
 import { buildTile, routeSignals, SIGNAL_CELL, type Mouth, type Plan, type TileParts } from './route-tile';
@@ -275,6 +276,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       const name = hit[0].name;
       return { city, town, road: no && name && !name.startsWith('国道') ? `${name}（${no}）` : name || no };
     },
+    real: (x, z, yaw) => realView(...routeLatLon(x, z), yaw),
     ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
     grid: {
       near(x, z, r, out) {

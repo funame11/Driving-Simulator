@@ -276,7 +276,7 @@ function begin() {
     else document.body.dataset.off = '';
     hud.toggleTools(false);
     if (to !== 'start' || was !== 'start') menu.show(to === 'start');
-    paused.show(to === 'pause', lesson().name);
+    paused.show(to === 'pause', lesson().name, realHere());
     if (to !== 'result') result.hide();
     layout();
     if (running) {
@@ -284,6 +284,12 @@ function begin() {
       canvas.focus({ preventScroll: true });
     }
   }
+
+  /** いまいる場所を、道から見た写真のページ */
+  const realHere = () => {
+    const { x, z, yaw } = session.here;
+    return session.world.real?.(x, z, yaw) ?? null;
+  };
 
   function start() {
     sound.start(s.volume);
@@ -336,7 +342,7 @@ function begin() {
 
   function closeSettings() {
     menu.show(false);
-    paused.show(true, lesson().name);
+    paused.show(true, lesson().name, realHere());
     layout();
   }
 
