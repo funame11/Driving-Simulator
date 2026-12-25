@@ -47,7 +47,7 @@ function bound(root: Group) {
 }
 
 /**
- * 足立区の東側と、綾瀬から七光台へ向かう道。広いので、車のまわりの区画だけを取り寄せて作り、離れたら捨てる。
+ * 関東の実在の街と、そこからつながる幹線道路。広いので、車のまわりの区画だけを取り寄せて作り、離れたら捨てる。
  * 道路の形・標高・建物の位置は国土地理院、車線や橋や信号の情報は OpenStreetMap から tools/route で作った。
  */
 export async function buildRoute(m: Materials, src: RouteSource): Promise<World> {
@@ -264,7 +264,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   let sinceLamps = 0;
   let ready: Group | null = null;
   const world: World = {
-    id: 'route', name: '足立〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: FAR, lamps,
+    id: 'route', name: '関東の街', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: FAR, lamps,
     map: routeMap(ix, src),
     place: (x, z) => {
       const { d, hit } = nearest(x, z, 1);

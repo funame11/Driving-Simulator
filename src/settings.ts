@@ -69,7 +69,7 @@ export function escapeGinza(s: Settings): string | null {
     return null;
   }
   if (was === 'ok' || (!was && s.place !== 'ginza')) return null;
-  const name = s.place === 'ginza' ? '銀座' : '足立〜野田';
+  const name = s.place === 'ginza' ? '銀座' : '関東の街';
   s.place = DEFAULTS.place;
   s.spawn = 0;
   if (was === 'try') s.quality = 'low';

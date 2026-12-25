@@ -19,7 +19,7 @@ beforeAll(async () => {
   w = await buildRoute(new Materials(), source);
 });
 
-describe('足立〜野田', () => {
+describe('関東の街', () => {
   test('練習の一覧と、出発位置の名前がそろっている', () => {
     expect(LESSONS.route.map((l) => l.spot)).toEqual(w.spawns.map((s) => s.name));
   });
