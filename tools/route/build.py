@@ -9,6 +9,7 @@ from geo import *
 from area import *
 from height import heights,rings,STEP
 import net
+from graph import clearance,flyover
 from over import structures
 def pack(arrays,meta={}):
     head={};blob=b''
@@ -17,7 +18,7 @@ def pack(arrays,meta={}):
     h=json.dumps(dict(**meta,arrays=head),ensure_ascii=False,separators=(',',':')).encode();h+=b' '*(-len(h)%4)
     return gzip.compress(struct.pack('<I',len(h))+h+blob,9,mtime=0)
 polys=lambda g:[p for p in getattr(g,'geoms',[g]) if p.geom_type=='Polygon' and p.area>.02]
-def mesh(g,ox,oz,fine):
+def mesh(g,ox,oz,fine,sharp=()):
     """面を升目で切ってから三角に分ける。座標は区画の角から [cm]"""
     V=[];I=[];n=0
     if g.is_empty:return np.zeros((0,2),np.int16),np.zeros(0,np.uint16)
@@ -25,7 +26,8 @@ def mesh(g,ox,oz,fine):
     for i in range(int((x0-ox)//8),int((x1-ox)//8)+1):
         for j in range(int((z0-oz)//8),int((z1-oz)//8)+1):
             if not(0<=i<32 and 0<=j<32):continue
-            if fine[j,i]:C+=[box(ox+i*8+a,oz+j*8+b,ox+i*8+a+4,oz+j*8+b+4) for a in(0,4) for b in(0,4)]
+            if (i,j) in sharp:C+=[box(ox+i*8+a,oz+j*8+b,ox+i*8+a+1,oz+j*8+b+1) for a in range(8) for b in range(8)]
+            elif fine[j,i]:C+=[box(ox+i*8+a,oz+j*8+b,ox+i*8+a+4,oz+j*8+b+4) for a in(0,4) for b in(0,4)]
             else:
                 # 細かい升目ととなり合う辺には、まん中に点を足してすき間を防ぐ
                 a,b=ox+i*8,oz+j*8;f=lambda u,v:0<=u<32 and 0<=v<32 and fine[v,u];p=[(a,b)]
@@ -201,24 +203,44 @@ def lanes(E,N):
     """ゲームと同じ計算で、車線の線を求める"""
     import subprocess;a,b=D+'/edges.json',D+'/lanes.json';json.dump(dict(edges=edges(E),nodes=points(N)),open(a,'w'))
     subprocess.run(['node',os.path.dirname(os.path.abspath(__file__))+'/lanes.mjs',a,b],check=True);return [LineString(p) for p in json.load(open(b))]
+def block(q):
+    """1 km 四方ずつ、車道・車線・歩道の面を作る。まわりも少し入れて計算してから、升目の分だけを切り取る"""
+    P=60;own=box(q[0]*BAND,q[1]*BAND,(q[0]+1)*BAND,(q[1]+1)*BAND);pad=own.buffer(P*2,join_style=2);b=pad.bounds;K=BL
+    R=shapely.clip_by_rect(near(K['RB'],b[1],b[3]),*b)
+    if R.is_empty:return None
+    R=R.buffer(0);hit=lambda t:t.query(pad,'intersects');E=[K['E'][i] for i in hit(K['et'])];N=[K['N'][i] for i in hit(K['nt'])];ln=[K['ln'][i] for i in hit(K['lt'])];bg=K['bg'][hit(K['gt'])]
+    if E:
+        nc=unary_union([Point(n['x'],n['z']).buffer(34) for n in N if not n['end']]);mr=unary_union([e['line'] for e in E]).buffer(9).intersection(nc.buffer(20)).intersection(R);solid=unary_union(bg[shapely.dwithin(nc,bg,1)]).buffer(.6) if len(bg) and not nc.is_empty else Polygon()
+        R=unary_union([R,mr.buffer(9).buffer(-9).intersection(nc).difference(solid)]).buffer(.01)
+    lane=unary_union([l.buffer(1.8) for l in ln]);cv=unary_union([l.buffer(1.45) for l in ln]+[carriage(e) for e in E]);R=unary_union([R,cv]).buffer(.01);W=Polygon();tr=[]
+    if E:
+        W,tr=net.areas(R,E,N,[K['CL'][i] for i in hit(K['ct'])]);W=unary_union([p for p in polys(W) if not p.intersects(cv)]+[p for p in polys(unary_union([p for p in polys(W) if p.intersects(cv)]).difference(cv).buffer(-.35).buffer(.35)) if p.area>5])
+    c=lambda g:shapely.clip_by_rect(g,*own.bounds);inside=lambda t:q[0]*BAND<=t[0]<(q[0]+1)*BAND and q[1]*BAND<=t[1]<(q[1]+1)*BAND
+    return c(R),c(lane),c(cv),c(W),[t for t in tr if inside(t)]
+def surfaces(R,E,nodes,F,ln):
+    global BL
+    arms={}
+    for e in E:
+        for i in{e['a'],e['b']}:arms.setdefault(i,[]).append(e)
+    N=[{**n,'id':i,'arms':arms.get(i,[])} for i,n in enumerate(nodes)];bg=np.array([g for g,_ in F['B']]);BL=dict(RB=bands(R,140),E=E,et=STRtree([e['line'] for e in E]),N=N,nt=STRtree([Point(n['x'],n['z']) for n in N]),ln=ln,lt=STRtree(ln),bg=bg,gt=STRtree(bg),CL=F['CL'],ct=STRtree([g for g,_ in F['CL']]))
+    x0,z0,x1,z1=R.bounds;Q=[(i,j) for i in range(int(x0//BAND),int(x1//BAND)+1) for j in range(int(z0//BAND),int(z1//BAND)+1) if AREA.buffer(80).intersects(box(i*BAND,j*BAND,(i+1)*BAND,(j+1)*BAND))]
+    with ProcessPoolExecutor(4) as ex:out=[r for r in ex.map(block,Q) if r]
+    # 升目の境で切れた面は、ほんの少し広げてつなぐ
+    join=lambda k:unary_union([p.buffer(.004,join_style=2) for r in out for p in polys(r[k])])
+    return join(0),join(1),join(2),unary_union([p for r in out for p in polys(r[3])]),[t for r in out for t in r[4]]
 def base():
     F=pickle.load(open(D+'/faces.pkl','rb'));R=F['R'];nodes,E,(nd,wy)=net.network(R)
     # 地図では交差点の角がとがっているので、左折できるだけ丸く広げる（すみ切り）
-    nc=unary_union([Point(n['x'],n['z']).buffer(34) for n in nodes if not n['end']]);mr=unary_union([e['line'] if 'line' in e else LineString(e['C']) for e in E]).buffer(9).intersection(R).intersection(nc.buffer(20));shapely.prepare(nc);bg=np.array([g for g,_ in F['B']]);solid=unary_union(bg[shapely.dwithin(nc,bg,1)]).buffer(.6)
-    R=unary_union([R,mr.buffer(9).buffer(-9).intersection(nc).difference(solid)]).buffer(.01);F['R']=R
     # 車線の通るところは、必ず車道にする（分離帯の先や歩道の角が、曲がる車の通り道に出ないように）
-    ln=lanes(E,nodes);F['lane']=unary_union([l.buffer(1.8) for l in ln]);cv=unary_union([l.buffer(1.45) for l in ln]+[carriage(e) for e in E]);R=unary_union([R,cv]).buffer(.01);F['R']=R
-    W_,tr=net.areas(R,E,nodes,F['CL']);near_=[];rest=[]
-    for p in getattr(W_,'geoms',[W_]):(near_ if p.intersects(cv) else rest).append(p)
-    W_=unary_union(rest+[p for p in polys(unary_union(near_).difference(cv).buffer(-.35).buffer(.35)) if p.area>5]);F['cv']=cv
+    net.ready(E);F['B'];R,F['lane'],F['cv'],W_,tr=surfaces(R,E,nodes,F,lanes(E,nodes));F['R']=R;cv=F['cv']
     Tset=set(TILES);inn=lambda i:i in nd and (int(nd[i][0]//TILE),int(nd[i][1]//TILE)) in Tset
-    way={e['way'] for e in E};br=[]
+    way={e['way'] for e in E}|flyover(nd,wy);br=[]
     for w,(t,ns) in wy.items():
         if 'highway' in t and t.get('bridge') not in(None,'no') and w not in way and t['highway'] not in('footway','steps','motorway','motorway_link','construction') and all(inn(i) for i in ns):
             p=[nd[i][:2] for i in ns]
             if any(e['line'].distance(LineString(p).centroid)<9 for e in E):continue
             br.append((p,4.0 if t['highway'] in('path','cycleway','track','service') else 6.5))
-    HT=heights(E,nodes,R,F['CL'],F['W'],br)
+    HT=heights(E,nodes,R,F['CL'],F['W'],br,clearance(nd,wy))
     pickle.dump((F,R,nodes,E,W_,tr,br,HT),open(D+'/base.pkl','wb'))
 def fill():
     F,R,nodes,E,W_,tr,br,HT=pickle.load(open(D+'/base.pkl','rb'));nd,wy=net.load()
@@ -228,12 +250,12 @@ def fill():
     B=buildings(F,nd,wy,R,E,parking);sch=ar(lambda t:t.get('amenity')=='school')
     for b in B:
         if b['g'].area>140 and any(p.contains(Point(b['x'],b['z'])) for p in sch):b['kind']=KIND['school'];b['floors']=b['floors'] if b['tall'] else 3 if b['g'].area<1400 else 2
-    deck=[]
+    deck=[];G_=HT['G'].astype(np.float32)
     for e in E:
         for a,b in e['bridge']:
             i=np.where((e['s']>=a-2)&(e['s']<=b+2))[0]
             # 橋のたもとで地面と高さがそろうところは、橋の下の地面を敷かない（路面から突き出るため）
-            cc=e['C'][i];gg=cv2.remap(HT['G'].astype(np.float32),((cc[:,0]-HT['X0'])/STEP).astype(np.float32)[None],((cc[:,1]-HT['Z0'])/STEP).astype(np.float32)[None],cv2.INTER_LINEAR)[0];j=np.where(e['h'][i]-gg>.7)[0]
+            cc=e['C'][i];gg=cv2.remap(G_,((cc[:,0]-HT['X0'])/STEP).astype(np.float32)[None],((cc[:,1]-HT['Z0'])/STEP).astype(np.float32)[None],cv2.INTER_LINEAR)[0];j=np.where(e['h'][i]-gg>.7)[0]
             if len(j)<2:continue
             i=i[j[0]:j[-1]+1]
             h=e['W'].sum(1)[i][:,None]/2+.6;c=(e['C']-e['n']*0)[i];deck.append(Polygon(np.r_[c+e['n'][i]*(h+2.5),(c-e['n'][i]*(h+2.5))[::-1]]).buffer(0))
@@ -242,7 +264,7 @@ def fill():
     rail=[np.array([nd[i][:2] for i in ns if i in nd]) for t,ns in wy.values() if t.get('railway')=='rail' and t.get('bridge') in(None,'no') and t.get('tunnel') in(None,'no') and sum(inn(i) for i in ns)>1]
     pts=[(x,z,t) for i,(x,z,t) in nd.items() if t.get('highway') in('bus_stop','crossing') and inn(i)]
     # 幹線の橋の下をくぐる道は、橋の道路とつながらないように切り離し、地面の絵にだけ残す
-    kk=1/STEP;G=HT['G'];gz=lambda P:cv2.remap(G.astype(np.float32),((P[:,0]-HT['X0'])*kk).astype(np.float32)[None],((P[:,1]-HT['Z0'])*kk).astype(np.float32)[None],cv2.INTER_LINEAR)[0];main=unary_union([e['line'].buffer(float(np.median(e['W'].sum(1)))/2+.6,cap_style=2) for e in E]+[Point(n['x'],n['z']).buffer(24) for n in nodes if not n['end']]);cut=[]
+    kk=1/STEP;G=HT['G'];gz=lambda P:cv2.remap(G_,((P[:,0]-HT['X0'])*kk).astype(np.float32)[None],((P[:,1]-HT['Z0'])*kk).astype(np.float32)[None],cv2.INTER_LINEAR)[0];main=unary_union([e['line'].buffer(float(np.median(e['W'].sum(1)))/2+.6,cap_style=2) for e in E]+[Point(n['x'],n['z']).buffer(24) for n in nodes if not n['end']]);cut=[]
     for e in E:
         for a,b in e['bridge']:
             i=np.where((e['s']>=a-2)&(e['s']<=b+2))[0]
@@ -260,6 +282,7 @@ def local(ij):
     for k in('R','walk','deck','under','shade'):o[k]=S['_'+k].get(ij,Polygon())
     o['B']=[b for a in(-1,0,1) for q in(-1,0,1) for b in S['_B'].get((i+a,j+q),())]
     for k in('park','solar'):o[k]=[p for p in S[k] if p.intersects(c)]
+    o['mid']=[(e['line'],float(e['car'].min())/2-.4) for e in S['E'] if e['line'].intersects(c)]
     w=[(p,l) for p,l in zip(S['W'],S['H']['wl']) if p.intersects(c)];o['W']=[p.intersection(c) for p,_ in w];o['H']={**S['H'],'wl':[l for _,l in w]};return o
 def tile(ij):
     S=local(ij);i,j=ij;ox,oz=i*TILE,j*TILE;cell=box(ox,oz,ox+TILE,oz+TILE);H=S['H'];rnd=np.random.default_rng(abs(i*7919+j*104729)+5)
@@ -270,10 +293,13 @@ def tile(ij):
     for m in(h,g):
         a=m[:-2:2,:-2:2];b=m[:-2:2,2::2];c=m[2::2,:-2:2];d=m[2::2,2::2]
         fine|=np.max([abs(m[1::2,1::2]-(a+b+c+d)/4),abs(m[:-2:2,1::2]-(a+b)/2),abs(m[2::2,1::2]-(c+d)/2),abs(m[1::2,:-2:2]-(a+c)/2),abs(m[1::2,2::2]-(b+d)/2)],0)>.1
-    o['fine']=np.packbits(fine.ravel())
+    sh=H['sharp'];cl={(u,v):sh[k_] for u in range(32) for v in range(32) if (k_:=(i*32+u,j*32+v)) in sh}
+    for u in range(32):
+        for v in range(32):fine[v,u]|=any((i*32+u+a,j*32+v+b) in sh for a in(-1,0,1) for b in(-1,0,1))
+    o['fine']=np.packbits(fine.ravel());o['sharp']=np.uint16([v*32+u for u,v in cl]);o['sharpH']=q(np.array([c[0] for c in cl.values()])).ravel();o['sharpG']=q(np.array([c[1] for c in cl.values()])).ravel()
     R=S['R'].intersection(cell);walk=S['walk'].intersection(cell);deck=S['deck'].intersection(cell);wat=[(p,l) for p,l in zip(S['W'],H['wl']) if l is not None and p.intersects(cell)]
     road=shapely.set_precision(R.difference(walk),.01);ground=shapely.set_precision(cell.difference(R.difference(deck)),.01)
-    for k,G in(('road',road),('walk',shapely.set_precision(walk,.01)),('land',ground)):v,t=mesh(G,ox,oz,fine);o[k+'V'],o[k+'I']=v.ravel(),t
+    for k,G in(('road',road),('walk',shapely.set_precision(walk,.01)),('land',ground)):v,t=mesh(G,ox,oz,fine,cl);o[k+'V'],o[k+'I']=v.ravel(),t
     # 縁石：車道の縁（区画の境は除く）。進む向きの左が車道
     cs=[]
     for p in polys(road):
@@ -322,7 +348,7 @@ def tile(ij):
             if d<.8:continue
             nn=np.array([u[1],-u[0]])/d;c=(A+B)/2
             if Rb.contains(Point(c+nn*.5)):nn=-nn
-            if Rb.contains(Point(c+nn*.5)) or S['deck'].intersects(Point(c)):continue
+            if Rb.contains(Point(c+nn*.5)) or S['deck'].intersects(Point(c)) or any(l.distance(Point(c))<w_ for l,w_ in S['mid']):continue      # 道の切れ目は、ふさがない
             kind=0;p=Point(c)
             if not wu.is_empty and wu.distance(p)<7:kind=4
             elif st is not None and pu.distance(p)>1.5:
@@ -420,41 +446,72 @@ def signals():
 # 出発する場所：七光台駅からの道のり [m] と向き（1 綾瀬へ、-1 七光台へ）
 SPAWNS=[('綾瀬駅の前',26990,-1),('環七通りの手前',25330,-1),('首都高の下',22130,-1),('八潮の街',20330,-1),('外環の交差点の手前',15560,-1),('レイクタウンの手前',12850,-1),('東埼玉道路の新しい橋',8790,-1),
  ('野田橋の松伏側',4540,-1),('野田橋の手前',3810,1),('つつみ野の交差点の手前',3080,1),('清水公園の近くの橋',1385,1),('七光台駅の前',174,1)]
+# 足立区の東側：東経・北緯と、向き（北から時計まわりの角度）。いちばん近い、同じ向きの幹線に置く
+TOWN=[('北千住駅の近く（国道4号）',139.7998,35.7497,10),('梅島の環七の手前（国道4号）',139.8035,35.7685,0),('青井駅の近く',139.8203,35.7717,0),('六町駅の近く',139.8217,35.7853,0),
+ ('保木間（国道4号）',139.8020,35.7975,180),('花畑',139.8170,35.8050,90),('大谷田（環七通り）',139.8420,35.7775,270)]
 def spawns():
     out=[]
-    for name,s,d in SPAWNS:
-        if not SPAN[0]<=s<=SPAN[1]:continue
-        p=LINE.interpolate(s-SPAN[0]);q=LINE.interpolate(s-SPAN[0]+3*d);u=np.array([q.x-p.x,q.y-p.y]);u/=np.hypot(*u);best=None
+    for name,s,d in [*SPAWNS,*((n,(lo,la),h) for n,lo,la,h in TOWN)]:
+        if isinstance(s,tuple):p=Point(xz(*s));u=np.array([math.sin(math.radians(d)),-math.cos(math.radians(d))])
+        else:
+            if not SPAN[0]<=s<=SPAN[1]:continue
+            p=LINE.interpolate(s-SPAN[0]);q=LINE.interpolate(s-SPAN[0]+3*d);u=np.array([q.x-p.x,q.y-p.y]);u/=np.hypot(*u)
+        best=None;far=60 if not isinstance(s,tuple) else 400
         for i,e in enumerate(S['E']):
-            r=np.hypot(*(e['C']-[p.x,p.y]).T);k=int(np.argmin(r))
-            if r[k]>60:continue
+            r=np.hypot(*(e['C']-[p.x,p.y]).T)
+            if far>60:r=np.where((e['s']<35)|(e['s']>e['len']-35),1e9,r)
+            k=int(np.argmin(r))
+            if r[k]>far or far>60 and (not e['big'] or e['len']<90 or 'link' in e['hw']):continue
             a,b=e['C'][max(0,k-1)],e['C'][min(len(e['C'])-1,k+1)];c=(b-a)@u/np.hypot(*(b-a))
-            if abs(c)<.8 or e['ow'] and c<0:continue
+            if abs(c)<(.8 if far==60 else .7) or e['ow'] and c<0:continue
             if best is None or r[k]<best[0]:best=(r[k],i,float(e['s'][k]),1 if c>0 else 0)
         out.append([name,best[1],round(best[2] if name!='七光台駅の前' else 24,1),best[3]]);print('spawn',name,best)
     return out
+def decks(E,HT):
+    """橋の上では、道の幅を、高さが車道とそろっている所までにする。手すりを、橋の外に浮かせないため"""
+    H=HT['H'][::2,::2];sh=HT['sharp']     # 区画と同じ、4 m の升目
+    def at(x,z):
+        c=sh.get((int(x//8),int(z//8)))
+        if c is not None:return float(c[0][int(z%8+.5),int(x%8+.5)])
+        u,v=(x-HT['X0'])/4,(z-HT['Z0'])/4;i,j=int(u),int(v);a,b=u-i,v-j;return float((H[j,i]*(1-a)+H[j,i+1]*a)*(1-b)+(H[j+1,i]*(1-a)+H[j+1,i+1]*a)*b)
+    for e in E:
+        L=e['W'][:,0]-e['off'];R=e['W'][:,1]+e['off'];e['LR']=[L.copy(),R.copy()]
+        if not e['bridge']:continue
+        d=np.gradient(e['C'],axis=0);d/=np.maximum(np.hypot(*d.T),1e-6)[:,None];n=np.c_[d[:,1],-d[:,0]]
+        for s0,s1 in e['bridge']:
+            I=np.where((e['s']>=s0-6)&(e['s']<=s1+6))[0]
+            for k,g in((0,1),(1,-1)):
+                w=e['LR'][k][I].copy();lo=e['car'][I]/2+.6
+                for m,i in enumerate(I):
+                    y=at(*e['C'][i])
+                    while w[m]>lo[m] and y-at(*(e['C'][i]+n[i]*(w[m]+.15)*g))>.3:w[m]-=.2
+                if (w>e['LR'][k][I]-.1).all():continue
+                q=7;f=np.array([w[max(0,m-q):m+q+1].min() for m in range(len(w))]);e['LR'][k][I]=np.array([f[max(0,m-q):m+q+1].mean() for m in range(len(w))])
 def edges(E):
     o=[];cm=lambda a:[round(float(v)*100) for v in a];dl=lambda a:[a[0]]+[b-c for c,b in zip(a,a[1:])]
-    for e in E:o.append(dict(a=e['a'],b=e['b'],name=e['name'],x=dl(cm(e['C'][:,0])),z=dl(cm(e['C'][:,1])),h=dl(cm(e['h'] if 'h' in e else e['s']*0)),car=[round(float(v)*20) for v in e['car']],L=[round(float(v)*20) for v in e['W'][:,0]-e['off']],R=[round(float(v)*20) for v in e['W'][:,1]+e['off']],lw=e['lw'],sh=e['sh'],two=bool(e['two']),pk=e['pk'],taper=e['taper'],stop=[round(float(v),1) for v in e['stop']],flare=e['flare'],bridge=[[round(float(q),1) for q in b] for b in e['bridge']],limit=e['limit'],big=e['big'],both=e['both'],n=e['nl'],ow=int(e['ow']),inner=int(e['inner'])))
+    for e in E:o.append(dict(a=e['a'],b=e['b'],name=e['name'],x=dl(cm(e['C'][:,0])),z=dl(cm(e['C'][:,1])),h=dl(cm(e['h'] if 'h' in e else e['s']*0)),car=[round(float(v)*20) for v in e['car']],L=[round(float(v)*20) for v in e['LR'][0]],R=[round(float(v)*20) for v in e['LR'][1]],lw=e['lw'],sh=e['sh'],two=bool(e['two']),pk=e['pk'],taper=e['taper'],stop=[round(float(v),1) for v in e['stop']],flare=e['flare'],bridge=[[round(float(q),1) for q in b] for b in e['bridge']],limit=e['limit'],big=e['big'],both=e['both'],n=e['nl'],ow=int(e['ow']),inner=int(e['inner'])))
     return o
 points=lambda N:[dict(x=round(n['x'],2),z=round(n['z'],2),h=round(float(n.get('h',0)),2),signal=n['signal'],end=n['end'],c=n['c'],**({'name':n['name']} if n.get('name') else {})) for n in N]
 def index():
+    decks(S['E'],S['H'])
     return dict(nodes=points(S['N']),edges=edges(S['E']),tiles=TILES,tile=TILE,
       side=[[round(float(v),2) for v in t] for t in S['tr']],rail=[np.round(r,2).tolist() for r in S['rail']],bridges=[[np.round(np.array(p),2).tolist(),w] for p,w in S['br']],over=S['over'],spawns=spawns(),signals=signals(),stops=[[round(x,1),round(z,1),t['highway'],t.get('name','')] for x,z,t in S['pts']])
 if __name__=='__main__':
     out=sys.argv[1];os.makedirs(out,exist_ok=True);t0=time.time()
-    if '--fill' not in sys.argv and '--tiles' not in sys.argv:base();print('base',round(time.time()-t0,1))
-    if '--tiles' in sys.argv:S.update(pickle.load(open(D+'/state.pkl','rb')))
+    if '--fill' not in sys.argv and '--tiles' not in sys.argv and '--index' not in sys.argv:base();print('base',round(time.time()-t0,1))
+    if '--tiles' in sys.argv or '--index' in sys.argv:S.update(pickle.load(open(D+'/state.pkl','rb')))
     else:fill();pickle.dump(S,open(D+'/state.pkl','wb'));print('fill',round(time.time()-t0,1))
     S['shade']=unary_union([LineString(np.c_[o['x'],o['z']]).buffer(o['w']/2+3,cap_style=2) for o in S['over'] if o['k'] in 'mr'] or [Polygon()])     # 高架の下
     for k in('R','walk','deck','under','shade'):S['_'+k]=cells(S[k])
     S['_B']={}
     for b in S['B']:S['_B'].setdefault((int(b['x']//TILE),int(b['z']//TILE)),[]).append(b)
     print('split',round(time.time()-t0,1))
-    sz=[0,0];tot={};ver=hashlib.sha1()
+    # 出発地点などの一覧は、時間のかかる区画の書き出しより先に作る。--index なら、区画はいまのファイルのまま一覧だけを書き直す
+    sz=[0,0];tot={};ver=hashlib.sha1();IX=index();old='--index' in sys.argv
     with ProcessPoolExecutor(4) as ex:
-        for (i,j),b,w,c in ex.map(tile,TILES,chunksize=2):
-            open(f'{out}/{i}_{j}.bin','wb').write(b);open(f'{out}/{i}_{j}.webp','wb').write(w);ver.update(b);ver.update(w);sz[0]+=len(b);sz[1]+=len(w)
+        for (i,j),b,w,c in (((i,j),open(f'{out}/{i}_{j}.bin','rb').read(),open(f'{out}/{i}_{j}.webp','rb').read(),{}) for i,j in TILES) if old else ex.map(tile,TILES,chunksize=2):
+            if not old:open(f'{out}/{i}_{j}.bin','wb').write(b);open(f'{out}/{i}_{j}.webp','wb').write(w)
+            ver.update(b);ver.update(w);sz[0]+=len(b);sz[1]+=len(w)
             for k,v in c.items():tot[k]=max(tot.get(k,0),v)
-    print('tiles',round(time.time()-t0,1));ix=gzip.compress(json.dumps(dict(v=ver.hexdigest()[:8],**index()),ensure_ascii=False,separators=(',',':')).encode(),9,mtime=0);open(out+'/index.bin','wb').write(ix)
+    print('tiles',round(time.time()-t0,1));ix=gzip.compress(json.dumps(dict(v=ver.hexdigest()[:8],**IX),ensure_ascii=False,separators=(',',':')).encode(),9,mtime=0);open(out+'/index.bin','wb').write(ix)
     print('bin',sz[0],'webp',sz[1],'index',len(ix),'max',tot,round(time.time()-t0,1),'s')

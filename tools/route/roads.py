@@ -52,12 +52,12 @@ def faces(L,clip):
 def missing(R):
     """できたばかりで国土地理院の地図にまだない幹線を、OpenStreetMap の線から補う"""
     from osm import load
-    from graph import MAJOR
+    from graph import MAJOR,buried
     nd,wy=load();RB=bands(R.buffer(5));add=[]
     for w,(t,ns) in wy.items():
         if t.get('highway') not in MAJOR or t['highway'].endswith('_link') or any(i not in nd for i in ns) or len(ns)<2:continue
         l=LineString([nd[i][:2] for i in ns]).intersection(AREA)
-        if l.is_empty:continue
+        if l.is_empty or buried(t,l.length):continue
         z0,z1=l.bounds[1]-10,l.bounds[3]+10;o=l.difference(near(RB,z0,z1))
         for g in getattr(o,'geoms',[o]):
             if g.length<30:continue

@@ -1,7 +1,8 @@
-"""作る区間（駅からの道のりの範囲）と、沿道の範囲。区間を足すときは SPAN を変える"""
+"""作る範囲：幹線の道のり（駅からの距離の範囲）の沿道と、面で作る街。区間を足すときは SPAN、街を足すときは ward.py を変える"""
 import json,numpy as np
 from shapely.geometry import LineString,box
 from geo import *
+from ward import *
 import os
 SPAN=tuple(int(v) for v in os.environ.get('SPAN','150,27164').split(','))      # 七光台駅 → 綾瀬駅
 REACH=360            # 道の両側に作る幅 [m]
@@ -10,7 +11,7 @@ _r=json.load(open(D+'/route.json'))['routes'][0]
 ROUTE=[xz(*c) for c in _r['geometry']['coordinates']][::-1]
 _s=np.r_[0,np.cumsum(np.hypot(*np.diff(np.array(ROUTE),axis=0).T))]
 LINE=LineString([p for p,s in zip(ROUTE,_s) if SPAN[0]<=s<=SPAN[1]])
-AREA=LINE.buffer(REACH)
+AREA=LINE.buffer(REACH).union(WARD.buffer(EDGE,join_style=2,mitre_limit=2))
 TILES=sorted({(i,j) for i in range(int(AREA.bounds[0]//TILE),int(AREA.bounds[2]//TILE)+1) for j in range(int(AREA.bounds[1]//TILE),int(AREA.bounds[3]//TILE)+1)
   if box(i*TILE,j*TILE,(i+1)*TILE,(j+1)*TILE).intersection(AREA).area>TILE*TILE*.12})
 BAND=1024            # 大きな面を南北に切り分けて扱う幅 [m]

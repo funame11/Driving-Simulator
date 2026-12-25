@@ -117,9 +117,15 @@ export class TileData {
   private H: Int16Array;
   private G: Int16Array;
   private fine: Uint8Array;
+  /** 1 m ごとの升目で段差を表すところの番号。ないところは -1 */
+  private sharp = new Int16Array(1024).fill(-1);
+  private sharpH: Int16Array;
+  private sharpG: Int16Array;
   private kind: Uint8Array;
   private curb: Int8Array;
   readonly names: Record<string, string>;
+  /** いちばん高い水面 [cm] */
+  private wet = -Infinity;
   /** 遠くで見せる、建物の写真 */
   walls: Walls | null = null;
 
@@ -130,17 +136,30 @@ export class TileData {
     this.G = get('G') as Int16Array;
     const bits = get('fine') as Uint8Array;
     this.fine = Uint8Array.from({ length: 1024 }, (_, k) => (bits[k >> 3] >> (7 - (k & 7))) & 1);
+    (get('sharp') as Uint16Array).forEach((c, k) => { this.sharp[c] = k; });
+    this.sharpH = get('sharpH') as Int16Array;
+    this.sharpG = get('sharpG') as Int16Array;
     this.kind = get('kind') as Uint8Array;
     this.curb = get('curbD') as Int8Array;
     this.names = head.names ?? {};
+    const L = get('watL');
+    for (let k = 1; k < L.length; k += 2) this.wet = Math.max(this.wet, L[k]);
   }
 
-  /** 描いている面と同じ高さ。細かい升目は 4 m、粗い升目は 8 m ごとの点の間を補う */
-  private lerp(H: Int16Array, x: number, z: number) {
+  /** 描いている面と同じ高さ。升目は、段差のあるところは 1 m、道のあるところは 4 m、ほかは 8 m */
+  private lerp(H: Int16Array, S: Int16Array, x: number, z: number) {
     const u = (x - this.x0) / 4;
     const v = (z - this.z0) / 4;
     const ci = Math.max(0, Math.min(31, Math.floor(u / 2)));
     const cj = Math.max(0, Math.min(31, Math.floor(v / 2)));
+    const k = this.sharp[cj * 32 + ci];
+    if (k >= 0) {
+      const [a, b] = [x - this.x0 - ci * 8, z - this.z0 - cj * 8];
+      const [i, j] = [Math.max(0, Math.min(7, Math.floor(a))), Math.max(0, Math.min(7, Math.floor(b)))];
+      const [s, t] = [a - i, b - j];
+      const o = k * 81 + j * 9 + i;
+      return ((S[o] * (1 - s) + S[o + 1] * s) * (1 - t) + (S[o + 9] * (1 - s) + S[o + 10] * s) * t) * 0.01;
+    }
     const q = this.fine[cj * 32 + ci] ? 1 : 2;
     const i = q === 2 ? ci * 2 : Math.max(0, Math.min(63, Math.floor(u)));
     const j = q === 2 ? cj * 2 : Math.max(0, Math.min(63, Math.floor(v)));
@@ -151,9 +170,9 @@ export class TileData {
   }
 
   /** 道路の高さ（橋の上を含む）。段差は入らない */
-  base = (x: number, z: number) => this.lerp(this.H, x, z);
+  base = (x: number, z: number) => this.lerp(this.H, this.sharpH, x, z);
   /** 橋の下の地面の高さ */
-  under = (x: number, z: number) => this.lerp(this.G, x, z);
+  under = (x: number, z: number) => this.lerp(this.G, this.sharpG, x, z);
 
   /** 歩道の縁からの距離 [m]。歩道の上が正 */
   walk(x: number, z: number) {
@@ -172,6 +191,13 @@ export class TileData {
     const i = Math.max(0, Math.min(SIDE - 1, Math.round(x - this.x0)));
     const j = Math.max(0, Math.min(SIDE - 1, Math.round(z - this.z0)));
     return this.kind[j * SIDE + i];
+  }
+
+  /** 草の生える、土の見えている所か。橋の脇と水面を除く */
+  bare(x: number, z: number) {
+    if (this.kindAt(x, z) !== 0) return false;
+    const y = this.under(x, z);
+    return Math.abs(this.base(x, z) - y) < 0.3 && y * 100 > this.wet;
   }
 
   /** 敷地は、となりの歩道と同じ高さから、4 m かけて地面の高さへ下がる */

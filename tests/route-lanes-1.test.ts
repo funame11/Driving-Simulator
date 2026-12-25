@@ -1,3 +1,3 @@
 import { laneTest } from './route-kit';
 
-laneTest(0, 4);
+laneTest(0, 8);

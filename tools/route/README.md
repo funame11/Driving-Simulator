@@ -1,26 +1,27 @@
-# 綾瀬から七光台へ向かう道のデータの作り直し
+# 足立〜野田のデータの作り直し
 
-`public/route` の中身を、公開されている地図から作る道具です。ゲームを動かすだけなら、いりません。いま入っているのは、綾瀬駅から七光台駅までの全線、約 27 km です。
+`public/route` の中身を、公開されている地図から作る道具です。ゲームを動かすだけなら、いりません。いま入っているのは、綾瀬駅から七光台駅までの全線（約 27 km）と、足立区の国道4号より東側（約 22 km²）です。
 
-必要なもの：Python 3（`numpy scipy shapely opencv-python-headless mapbox_earcut mapbox_vector_tile DracoPy`）と、`npm ci` を済ませた Node.js、空き容量 1.5 GB ほど。途中のファイルは、リポジトリの直下の `.route/` に置かれます。
+必要なもの：Python 3（`numpy scipy shapely opencv-python-headless mapbox_earcut mapbox_vector_tile DracoPy`）と、`npm ci` を済ませた Node.js、空き容量 4.5 GB ほど。途中のファイルは、リポジトリの直下の `.route/` に置かれます。
 
 ```sh
 cd tools/route
 python3 fetch.py                      # 道順を決めて、地図・標高・航空写真を集める
-python3 plateau.py                    # 建物の実際の高さ・階数・用途を集める（約530 MB）
+python3 plateau.py                    # 建物の実際の高さ・階数・用途を集める（約1.1 GB）
 python3 roads.py                      # 地図の升目に分かれた道路・水面・建物の形をつなぐ
-python3 build.py ../../public/route   # 区画に分けて書き出す（約6分。`--fill` で建物から、`--tiles` で書き出しだけをやり直す）
-python3 walls.py ../../public/route   # 遠くで見せる建物の写真を足す（約430 MB。build.py を動かしたら、必ずこれも動かす）
+python3 build.py ../../public/route   # 区画に分けて書き出す（約15分。`--fill` で建物から、`--tiles` で書き出しだけ、`--index` で一覧だけをやり直す）
+python3 walls.py ../../public/route   # 遠くで見せる建物の写真を足す（約1.1 GB。build.py を動かしたら、必ずこれも動かす）
 node map.mjs ../../public/route       # 地図の画面の下絵を作る（数秒。これも build.py のあとに動かす）
 ```
 
 - `area.py` 作る範囲（256 m 四方の区画の一覧）
+- `ward.py` 道に沿った帯のほかに、面で作る範囲
 - `graph.py` `net.py` 幹線の交差点、車線、停止線、歩道の形
 - `lanes.mjs` `lanes.ts` ゲームと同じ計算で車線の線を出す。`build.py` は、その通り道を必ず車道にする
 - `over.py` 頭上の高速道路・線路・歩道橋の高さと、柱の位置を決める
-- `height.py` 標高から、道の勾配・土手・橋・川底の高さを決める
+- `height.py` 標高から、道の勾配・土手・橋・川底の高さを決める。橋へ上る坂と側道が並ぶところは、1 m ごとの升目で段差を表す
 - `build.py` 建物、木、塀、駐車場、地面の写真をまとめ、区画ごとに書き出す
-- `walls.py` 写真つきの建物を、`build.py` の建物に対応づけて、写真を縮めて明るさをそろえる。写真が公開されているのは、ほとんどが綾瀬駅のまわり
+- `walls.py` 写真つきの建物を、`build.py` の建物に対応づけて、写真を縮めて明るさをそろえる。写真が公開されているのは、ほとんどが北千住駅と綾瀬駅のまわり
 - `map.mjs` 区画のファイルから、道・建物・水面を 2 m に1マスの絵にして、1つにまとめる
 
 書き出すファイル：

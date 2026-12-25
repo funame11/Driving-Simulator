@@ -51,12 +51,29 @@ export interface TownMap {
   credit: string;
 }
 
+/** 道ごとの、収まる四角 [x0, x1, z0, z1]。遠い道を調べずに済ませる */
+const boxes = new WeakMap<MapRoad, [number, number, number, number]>();
+function boxOf(road: MapRoad) {
+  let b = boxes.get(road);
+  if (!b) {
+    b = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < road.x.length; i++) {
+      b[0] = Math.min(b[0], road.x[i]); b[1] = Math.max(b[1], road.x[i]);
+      b[2] = Math.min(b[2], road.z[i]); b[3] = Math.max(b[3], road.z[i]);
+    }
+    boxes.set(road, b);
+  }
+  return b;
+}
+
 /** 道の上の、いちばん近い点と、その道 */
 export function onRoad(map: TownMap, x: number, z: number, reach = Infinity, named = false) {
   let best = reach;
   let hit: { road: MapRoad; x: number; z: number; dx: number; dz: number; d: number } | null = null;
   for (const road of map.roads) {
     if (named && !road.name) continue;
+    const [x0, x1, z0, z1] = boxOf(road);
+    if (Math.max(x0 - x, x - x1, z0 - z, z - z1) >= best) continue;
     const { x: X, z: Z } = road;
     for (let i = 1; i < X.length; i++) {
       const [ux, uz] = [X[i] - X[i - 1], Z[i] - Z[i - 1]];

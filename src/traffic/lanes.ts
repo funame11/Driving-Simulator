@@ -4,8 +4,10 @@ export interface Conflict {
   lane: number;
   /** 自分の経路上での交差位置 */
   s: number;
-  /** 相手の経路上での交差位置 */
+  /** 相手の経路上での交差位置（通り抜けたと言えるところ） */
   so: number;
+  /** 相手の経路上で、近づきはじめるところ */
+  si: number;
 }
 
 export interface Lane {
@@ -148,22 +150,33 @@ export class LaneNet {
   finalize() {
     const by = new Map<number, Lane[]>();
     for (const l of this.lanes) if (l.junction >= 0) by.set(l.junction, [...(by.get(l.junction) ?? []), l]);
-    for (const list of by.values())
-      for (const a of list) for (const b of list) {
+    const R = 2.3;
+    for (const list of by.values()) {
+      const paths = list.map((l) => {
+        const p = dense(l);
+        const [x, z] = [p.map((q) => q[0]), p.map((q) => q[1])];
+        return { l, p, x0: Math.min(...x), x1: Math.max(...x), z0: Math.min(...z), z1: Math.max(...z) };
+      });
+      for (const A of paths) for (const B of paths) {
+        const [a, b] = [A.l, B.l];
         if (a === b || a.prev[0] === b.prev[0]) continue;
-        const pa = dense(a);
-        const pb = dense(b);
+        if (A.x0 - B.x1 > R || B.x0 - A.x1 > R || A.z0 - B.z1 > R || B.z0 - A.z1 > R) continue;
         let hit: Conflict | null = null;
-        for (const [ax, az, as] of pa) {
-          for (const [bx, bz, bs] of pb) if (Math.hypot(ax - bx, az - bz) < 2.3) { hit = { lane: b.id, s: as, so: bs }; break; }
-          if (hit) break;
+        for (const [ax, az, as] of A.p) for (let k = 0; k < B.p.length;) {
+          const [bx, bz, bs] = B.p[k];
+          const d = Math.hypot(ax - bx, az - bz);
+          if (d < R) {
+            // 自分の側は最初に近づく点、相手の側は近づきはじめと、通り抜けたと言える点（最後に近づく点）
+            hit ??= { lane: b.id, s: as, so: bs, si: bs };
+            hit.so = Math.max(hit.so, bs);
+            hit.si = Math.min(hit.si, bs);
+          }
+          // 離れているあいだは、届くはずのない点を飛ばす
+          for (k++; k < B.p.length && B.p[k][2] - bs < d - R - 0.01; k++);
         }
-        if (hit) {
-          // 相手が通り抜けたと言える位置（最後に近づく点）
-          for (const [bx, bz, bs] of pb) for (const [ax, az] of pa) if (Math.hypot(ax - bx, az - bz) < 2.3) hit.so = Math.max(hit.so, bs);
-          a.conflicts.push(hit);
-        }
+        if (hit) a.conflicts.push(hit);
       }
+    }
     for (const l of this.lanes) for (let i = 0; i < l.x.length; i++) {
       const k = key(l.x[i], l.z[i]);
       const c = this.grid.get(k);

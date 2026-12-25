@@ -16,7 +16,10 @@ export function routeMap(ix: RouteIndex, src: RouteSource): TownMap {
     return p ? [{ ...p, name, main: true }] : [];
   });
   // 交差点に名前がない所は、出発する場所から決める
-  for (const [name, spot] of [['清水公園の近く', '清水公園の近くの橋'], ['七光台駅', '七光台駅の前']]) {
+  for (const [name, spot] of [
+    ['清水公園の近く', '清水公園の近くの橋'], ['七光台駅', '七光台駅の前'], ['北千住駅の近く', '北千住駅の近く（国道4号）'], ['梅島', '梅島の環七の手前（国道4号）'],
+    ['青井駅の近く', '青井駅の近く'], ['保木間', '保木間（国道4号）'], ['花畑', '花畑'], ['大谷田', '大谷田（環七通り）'],
+  ]) {
     const s = ix.spawns.find((q) => q[0] === spot);
     if (!s) continue;
     const q = along(ix.edges[s[1]], s[2]);
