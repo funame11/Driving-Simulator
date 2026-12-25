@@ -20,7 +20,8 @@
   --t: env(safe-area-inset-top, 0px);
   --b: env(safe-area-inset-bottom, 0px);
 }
-* { box-sizing: border-box; }
+/* 素早く2回押しても、画面を拡大しない */
+* { box-sizing: border-box; touch-action: manipulation; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: var(--panel); color: var(--ink); overscroll-behavior: none; }
 body { position: fixed; inset: 0; font: 15px/1.5 "BIZ UDPGothic", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", Meiryo, sans-serif; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
@@ -37,6 +38,7 @@ kbd { font: 700 14px/1 var(--num); border-radius: 5px; padding: 4px 7px; min-wid
 button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; box-shadow: 0 0 0 2px var(--panel); }
 
 /* ---- 運転中 ---- */
+.hud, .touch, .hud *, .touch * { touch-action: none; }
 .hud, .touch { position: absolute; inset: 0; user-select: none; -webkit-user-select: none; }
 .hud > *, .touch > * { position: absolute; }
 .hud button, .guide.tap, .touch .wheel, .touch .pedal { pointer-events: auto; touch-action: none; -webkit-touch-callout: none; }

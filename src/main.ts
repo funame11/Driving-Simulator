@@ -2,6 +2,7 @@ import './style.css';
 import { loadAssets } from './assets';
 import { Sound } from './audio';
 import { Controls, type Action } from './input/controls';
+import { blockZoom } from './input/zoom';
 import type { Gear } from './physics/powertrain';
 import { LESSONS, lessonAt } from './lessons';
 import { Navigator } from './nav/navigator';
@@ -460,6 +461,7 @@ function begin() {
   const drop = (e: PointerEvent) => { if (drag?.id === e.pointerId) drag = null; };
   canvas.addEventListener('pointerup', drop);
   canvas.addEventListener('pointercancel', drop);
+  blockZoom(() => running);
   ui.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') controls.device = 'touch'; }, true);
