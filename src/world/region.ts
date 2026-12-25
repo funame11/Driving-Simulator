@@ -93,15 +93,18 @@ export class Region {
 
   private exact(x: number, z: number) {
     let d = 1e9;
-    for (const [a, b, c, e] of this.boxes) {
-      const qx = Math.abs(x - (a + c) / 2) - (c - a) / 2;
-      const qz = Math.abs(z - (b + e) / 2) - (e - b) / 2;
-      d = Math.min(d, length(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0));
+    for (const o of this.boxes) {
+      const qx = Math.abs(x - (o[0] + o[2]) / 2) - (o[2] - o[0]) / 2;
+      const qz = Math.abs(z - (o[1] + o[3]) / 2) - (o[3] - o[1]) / 2;
+      const q = qx > qz ? qx : qz;
+      // 片方の向きだけで今より遠ければ、斜めの距離は調べなくてよい
+      if (q >= d) continue;
+      d = Math.min(d, q <= 0 ? q : length(qx > 0 ? qx : 0, qz > 0 ? qz : 0));
     }
     for (const s of this.strokes) {
-      const [a, b, c, e] = s.box;
-      const bx = Math.max(a - x, 0, x - c);
-      const bz = Math.max(b - z, 0, z - e);
+      const o = s.box;
+      const bx = Math.max(o[0] - x, 0, x - o[2]);
+      const bz = Math.max(o[1] - z, 0, z - o[3]);
       const reach = d + s.hw;
       if (reach < 0 || bx * bx + bz * bz > reach * reach) continue;
       let m = 1e18;

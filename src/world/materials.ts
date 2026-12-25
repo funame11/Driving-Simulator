@@ -13,7 +13,21 @@ ShaderChunk.lights_pars_begin = ShaderChunk.lights_pars_begin.replace(/(void get
 			light.visible = false;
 			return;
 		}`);
-ShaderChunk.lights_fragment_begin = ShaderChunk.lights_fragment_begin.replace(/(getSpotLightInfo\([\s\S]*?)(RE_Direct\( directLight,)/, '$1if ( directLight.visible ) $2');
+ShaderChunk.lights_fragment_begin = ShaderChunk.lights_fragment_begin.replace(/(getSpotLightInfo\([\s\S]*?)(RE_Direct\( directLight,)/, '$1if ( directLight.visible ) $2')
+  // 太陽と反対を向いた面には光が当たらないので、影も調べない
+  .replace(/(getDirectionalLightInfo\( directionalLight, directLight \);)([\s\S]*?)(RE_Direct\( directLight,)/, `$1
+		#ifndef USE_CLEARCOAT
+			directLight.visible = dot( geometryNormal, directLight.direction ) > 0.0;
+		#endif
+		$2if ( directLight.visible ) $3`);
+
+// 影のふちのぼかしは、遠くでは1画素より細かくて見えないので、1点だけ調べる
+ShaderChunk.shadowmap_pars_fragment = ShaderChunk.shadowmap_pars_fragment.replace(/(float getShadow\( sampler2DShadow [\s\S]*?if \( frustumTest \) \{)([\s\S]*?\) \* 0\.2;)/, `$1
+				if ( vViewPosition.z > 45.0 ) {
+					shadow = texture( shadowMap, shadowCoord.xyz );
+				} else {
+				$2
+				}`);
 
 export type Quality = 'low' | 'mid' | 'high';
 
@@ -180,6 +194,11 @@ const LEAF_ALPHA = `
     diffuseColor.a *= 1.0 + lod * 0.32;
   #endif`;
 
+/** 地面を描く順番。計算の重い地面を、上に立つ物のあとに描くと、隠れる所を計算しなくてすむ */
+const FLOOR = 1;
+/** その材質の物を描く順番 */
+export const orderOf = (m: Material): number => m.userData.order ?? 0;
+
 /** 一つの場所で使う材質のまとまり。昼夜・雨の切り替えもここで行う */
 export class Materials {
   readonly asphalt: Lit;
@@ -234,8 +253,10 @@ export class Materials {
         float oil = smoothstep(0.72, 0.9, vnoise(vWp.xz * 0.9 + 31.0)) * 0.1;
         diffuseColor.rgb *= (1.0 - oil) * mix(1.0, 0.55, wet);`,
       rough: `
-        float pud = smoothstep(0.42, 0.72, vnoise(vWp.xz * 0.33) * 0.7 + vnoise(vWp.xz * 1.7) * 0.3);
-        roughnessFactor = mix(roughnessFactor, mix(0.42, 0.06, pud), wet);`,
+        if (wet > 0.0) {
+          float pud = smoothstep(0.42, 0.72, vnoise(vWp.xz * 0.33) * 0.7 + vnoise(vWp.xz * 1.7) * 0.3);
+          roughnessFactor = mix(roughnessFactor, mix(0.42, 0.06, pud), wet);
+        }`,
     }));
     const lawn = `
       #ifdef USE_MAP
@@ -320,6 +341,7 @@ export class Materials {
     this.tuft = leafy(photo('tuft'), 'leaf');
     this.glass = this.own(mat({ color: 0x4d6068, rough: 0.06, metal: 0.75 }));
     this.glow = this.own(new MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
+    for (const m of [this.asphalt, this.grass, this.terrain, this.walk, this.concrete]) m.userData.order = FLOOR;
   }
 
   own<T extends Material>(m: T): T {
@@ -654,6 +676,7 @@ export class Materials {
     const [grass, soil] = [photo('grass'), photo('concrete')];
     this.landMaps ??= [grass, soil].map((t) => t && this.keep(t));
     const m = mat({ map: photoMap, rough: 1, env: 0.4 });
+    m.userData.order = FLOOR;
     if (this.landMaps[0] && this.landMaps[1]) shade(m, 'land', {
       uniforms: { wet: this.wet, tGrass: { value: this.landMaps[0] }, tSoil: { value: this.landMaps[1] } },
       head: 'uniform float wet; uniform sampler2D tGrass; uniform sampler2D tSoil;',

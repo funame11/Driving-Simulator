@@ -3,7 +3,7 @@ import { box, circle, type Collider } from '../physics/ground';
 import { CARS } from '../physics/specs';
 import { Builder, linear, still, type P3 } from './builder';
 import { Kit, WHITE, YELLOW } from './kit';
-import { getQuality, rng, type Materials } from './materials';
+import { getQuality, orderOf, rng, type Materials } from './materials';
 import { CAR_COLORS } from './props';
 import { tileBuildings, type ToMain } from './route-buildings';
 import { photoWalls } from './route-walls';
@@ -98,6 +98,7 @@ function place(o: Mesh, t: TileData) {
   o.updateMatrix();
   o.matrixAutoUpdate = false;
   o.receiveShadow = true;
+  o.renderOrder = orderOf(o.material as Material);
   o.geometry.computeBoundingSphere();
   return o;
 }

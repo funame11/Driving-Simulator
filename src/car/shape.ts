@@ -209,9 +209,10 @@ export class BodyFrame {
 
 type Field = (x: number, y: number, s: number) => number;
 const grad = (f: Field, x: number, y: number, s: number, h = 0.006): [number, number, number] => {
+  // 高さと前後の位置ごとの値を使い回せる順に求める
+  const c = f(x, y, s + h) - f(x, y, s - h);
   const a = f(x + h, y, s) - f(x - h, y, s);
   const b = f(x, y + h, s) - f(x, y - h, s);
-  const c = f(x, y, s + h) - f(x, y, s - h);
   const l = Math.hypot(a, b, c) || 1;
   return [a / l, b / l, c / l];
 };
@@ -226,10 +227,24 @@ function net(f: Field, lo: [number, number, number], hi: [number, number, number
   const [nx, ny, ns] = n;
   const id = (i: number, j: number, k: number) => (k * (ny + 1) + j) * (nx + 1) + i;
   const v = new Float32Array((nx + 1) * (ny + 1) * (ns + 1));
-  for (let k = 0; k <= ns; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx / 2; i++) {
-    // 左右対称
-    const d = f(at(i, 0), at(j, 1), at(k, 2));
-    v[id(i, j, k)] = v[id(nx - i, j, k)] = d;
+  const put = (i: number, j: number, k: number, d: number) => { v[id(i, j, k)] = v[id(nx - i, j, k)] = d; };
+  // 表面から遠いかたまりは、内か外かだけ分かればよいので、1点だけ調べる。左右は対称
+  const B = 4;
+  const far = Math.hypot(cell[0], cell[1], cell[2]) * B * 0.75 + 0.06;
+  const done = new Uint8Array(v.length);
+  for (let k = 0; k < ns; k += B) for (let j = 0; j < ny; j += B) for (let i = 0; i < nx / 2; i += B) {
+    const [i1, j1, k1] = [Math.min(nx / 2, i + B), Math.min(ny, j + B), Math.min(ns, k + B)];
+    const mid = f((at(i, 0) + at(i1, 0)) / 2, (at(j, 1) + at(j1, 1)) / 2, (at(k, 2) + at(k1, 2)) / 2);
+    const skip = Math.abs(mid) > far;
+    for (let c = k; c <= k1; c++) for (let b = j; b <= j1; b++) for (let a = i; a <= i1; a++) {
+      const n = id(a, b, c);
+      if (done[n]) continue;
+      if (skip) put(a, b, c, mid);
+      else {
+        done[n] = 1;
+        put(a, b, c, f(at(a, 0), at(b, 1), at(c, 2)));
+      }
+    }
   }
   const cellId = new Int32Array(v.length).fill(-1);
   const out: Net = { pos: [], nor: [], quads: [] };
@@ -244,6 +259,13 @@ function net(f: Field, lo: [number, number, number], hi: [number, number, number
       if (d < 0) mask |= 1 << q;
     }
     if (mask === 0 || mask === 255) continue;
+    const twin = i >= nx / 2 ? cellId[id(nx - 1 - i, j, k)] * 3 : -1;
+    if (twin >= 0) {
+      cellId[id(i, j, k)] = out.pos.length / 3;
+      out.pos.push(-out.pos[twin], out.pos[twin + 1], out.pos[twin + 2]);
+      out.nor.push(-out.nor[twin], out.nor[twin + 1], out.nor[twin + 2]);
+      continue;
+    }
     const p = [0, 0, 0];
     let m = 0;
     for (const [a, b] of E) {

@@ -241,6 +241,7 @@ export class Session {
     this.car = new PlayerCar(this.vehicle, spec.colors[s.color] ?? spec.colors[0], this.quality !== 'low');
     this.scene.add(this.car.root);
     this.mirrors = new Mirrors(this.car, this.quality, this.viewFar);
+    this.fitMirrors();
     this.applyMirrors(s);
     for (const k of ['left', 'right', 'room', 'back'] as const) {
       this.overlayMesh[k].material.map = this.mirrors.target[k].texture;
@@ -298,6 +299,12 @@ export class Session {
     this.overlayCam.top = 0;
     this.overlayCam.bottom = h;
     this.overlayCam.updateProjectionMatrix();
+  }
+
+  /** ミラーを、画面に見える大きさに合わせた細かさで描く。割合は、運転席から車内の鏡や画面が見える幅 */
+  fitMirrors() {
+    const width = (k: ViewKey, inside: number) => Math.max(inside * this.size.w, this.panels.find((p) => p.key === k)?.w ?? 0) * this.renderer.getPixelRatio();
+    this.mirrors?.fit({ left: width('left', 0.13), right: width('right', 0.13), room: width('room', 0.37), back: width('back', 0.3) });
   }
 
   /** 1コマ進める。running が false なら車は動かさない */

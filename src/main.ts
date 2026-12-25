@@ -7,7 +7,7 @@ import type { Gear } from './physics/powertrain';
 import { LESSONS, lessonAt } from './lessons';
 import { Navigator } from './nav/navigator';
 import { onRoad } from './nav/town';
-import { AutoQuality, guessQuality, learn, lower, recall } from './quality';
+import { AutoQuality, guessQuality } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
 import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
@@ -34,7 +34,7 @@ function begin() {
   const sound = new Sound();
   const session = new Session(canvas);
   const guess = guessQuality(session.renderer.getContext());
-  let quality = new AutoQuality(s.quality === 'auto' ? recall(s.place, guess) : s.quality, s.quality === 'auto');
+  let quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
 
   let running = false; // 運転中
   let stage: 'start' | 'drive' | 'pause' | 'result' | 'map' = 'start';
@@ -233,13 +233,12 @@ function begin() {
     saveSettings(s);
     if (kind === 'place') {
       if (s.quality === 'auto') {
-        quality = new AutoQuality(recall(s.place, guess), true);
+        quality = new AutoQuality(guess, true);
         session.setQuality(quality.level);
       }
       void busy(async () => { await world(); cold(); });
     }
     else if (kind === 'quality') {
-      learn(s.place, null);
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
       void busy(() => { session.setQuality(quality.level); return world(true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
@@ -537,6 +536,7 @@ function begin() {
       bk = y + hh + 8 - st;
     }
     session.panels = panels;
+    session.fitMirrors();
     hud.place(panels);
     const css = document.body.style;
     css.setProperty('--mh', `${bottom}px`);
@@ -656,16 +656,14 @@ function begin() {
     if (beat) {
       beat.push(raw * 1000);
       if (beat.length < 9) return;
-      quality.setBeat(beat.sort((a, b) => a - b)[4]);
+      quality.setBeat(beat.sort((a, b) => a - b)[2]);
       beat = null;
       layout();
     }
     const change = quality.sample(raw, running);
     if (change === 'probe') beat = [];
-    else if (change === 'later') learn(s.place, lower(quality.level));
     else if (change === 'ratio') layout();
     else if (change === 'level') {
-      learn(s.place, quality.level);
       session.setQuality(quality.level);
       void busy(() => world(true));
       return;

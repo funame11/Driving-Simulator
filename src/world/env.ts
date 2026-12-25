@@ -55,12 +55,15 @@ export class Environment {
     this.dome.material.onBeforeCompile = (sh) => {
       sh.uniforms.haze = this.haze;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvUp = position.y;');
+      sh.vertexShader = farthest(sh.vertexShader);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vUp;\nuniform vec3 haze;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, haze, exp(-max(vUp, 0.0) * 13.0) * 0.92);');
     };
-    this.dome.renderOrder = -10;
+    // 空と遠くの景色は、いちばん奥にあるものとして最後に描く。建物や車内に隠れる所は計算しなくてすむ
+    this.dome.renderOrder = 10;
     this.dome.frustumCulled = false;
     this.far = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false }));
-    this.far.renderOrder = -9;
+    this.far.material.onBeforeCompile = (sh) => { sh.vertexShader = farthest(sh.vertexShader); };
+    this.far.renderOrder = 11;
     this.far.frustumCulled = false;
     scene.add(this.dome, this.far, this.hemi, this.sun, this.sun.target);
   }
@@ -96,7 +99,7 @@ export class Environment {
     dome.map = tex;
     dome.color.setScalar(m.skyGain);
     dome.needsUpdate = true;
-    // 最初に描いて奥行きを書かないので、小さくても必ず背景になる（遠くを切ったミラーにも映る）
+    // いちばん奥に置いて描くので、小さくても必ず背景になる（遠くを切ったミラーにも映る）
     this.dome.scale.setScalar(60);
 
     const el = (m.elevation * Math.PI) / 180;
@@ -124,6 +127,7 @@ export class Environment {
       // 車や窓に映る景色。空のほかに、地面とまわりの建物の影も入れておく
       const s = new Scene();
       const d = this.dome.clone();
+      d.renderOrder = -10;
       const ground = new Mesh(new CircleGeometry(58, 24).rotateX(-Math.PI / 2).translate(0, -1.2, 0), new MeshBasicMaterial({ color: m.ground, fog: false }));
       const town = new Mesh(skylineShape('near', new Color(m.ground).lerp(fog, 0.25), this.night, false), new MeshBasicMaterial({ vertexColors: true }));
       s.add(d, ground, town);
@@ -270,6 +274,9 @@ export function additive(m: Mesh, opacity: number) {
 }
 
 /** 地平線に見える山なみ・街並みの影絵。near は映り込み用の近くの建物 */
+/** 奥行きを、いちばん奥にする */
+const farthest = (vs: string) => vs.replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z = gl_Position.w;');
+
 function skylineShape(kind: 'hills' | 'town' | 'plain' | 'near', haze: Color, night: number, wet: boolean): BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
