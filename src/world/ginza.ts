@@ -8,7 +8,7 @@ import { cityWalls } from './ginza-walls';
 import { storefronts, type Base } from './ginza-fronts';
 import { buildLanes, kindOf, lateral, onWay, SIGNALS, WAYS, type Way } from './ginza-roads';
 import { Kit, WHITE, YELLOW } from './kit';
-import { rng, type Materials } from './materials';
+import { orderOf, rng, type Materials } from './materials';
 import { roadMap } from './ginza-ground';
 import { ginzaMap } from './ginza-map';
 import { signalPole } from './roadside';
@@ -421,6 +421,7 @@ function sheet(root: Group, mt: Material, p: ArrayLike<number>, idx: ArrayLike<n
   g.setAttribute('color', new BufferAttribute(col, 3));
   g.setIndex(new BufferAttribute(index, 1));
   const mesh = new Mesh(g, mt);
+  mesh.renderOrder = orderOf(mt);
   mesh.receiveShadow = true;
   root.add(mesh);
 }

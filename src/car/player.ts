@@ -83,6 +83,11 @@ export class PlayerCar {
       this.root.add(l, l.target);
       this.beams.push(l);
     }
+    // 自分の車は目の前にあるので、先に描く。車内や車体に隠れる街は、色を計算しなくてすむ
+    this.root.traverse((o) => {
+      const m = o as Mesh;
+      if (m.isMesh && !(m.material as Material).transparent) m.renderOrder = -20;
+    });
   }
 
   sync(dt: number, s: LampState) {

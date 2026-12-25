@@ -70,7 +70,6 @@ export class Mirrors {
     for (let i = 0; i < n; i++) {
       const k = keys[this.turn++ % keys.length];
       r.setRenderTarget(this.target[k]);
-      r.clear();
       before(this.cam[k]);
       r.render(scene, this.cam[k]);
       this.fresh[k] = true;

@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, Sphere, Vector3, type Material, type Object3D } from 'three';
-import { getQuality } from './materials';
+import { getQuality, orderOf } from './materials';
 import { slotOf } from './sign-sheet';
 
 interface Bucket {
@@ -314,6 +314,7 @@ export class Builder {
       g.computeBoundingSphere();
       g.boundingSphere ??= new Sphere();
       const m = new Mesh(g, b.mat);
+      m.renderOrder = orderOf(b.mat);
       m.castShadow = b.cast;
       m.receiveShadow = b.receive;
       m.position.set(ox, 0, oz);
