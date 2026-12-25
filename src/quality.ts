@@ -49,6 +49,8 @@ export class AutoQuality {
   private from: { at: number; ms: number } | null = null;
   /** 下げても速くならないので、しばらく測らない [s] */
   private rest = 0;
+  /** 休み始めたときの1コマの時間 */
+  private idle = 0;
   private probed = false;
   /** 解像度を下げきっても、30コマを割っている回数 */
   private awful = 0;
@@ -117,7 +119,9 @@ export class AutoQuality {
     const span = this.sum;
     this.sum = this.n = this.worst = 0;
     this.tried += span;
-    if ((this.rest -= span) > 0) return null;
+    // 休んでいる間も、前よりはっきり重くなったら、すぐに測り直す
+    if ((this.rest -= span) > 0 && ms < this.idle * 1.2) return null;
+    this.rest = 0;
     return ms > this.goal * 1.08 ? this.down(ms) : this.up(span, running);
   }
 
@@ -159,6 +163,7 @@ export class AutoQuality {
     this.from = null;
     this.awful = 0;
     this.rest = 20;
+    this.idle = ms;
     return back ? 'ratio' : null;
   }
 

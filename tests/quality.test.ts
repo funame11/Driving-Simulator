@@ -63,6 +63,14 @@ test('解像度では足りないときだけ、画質を下げる', () => {
   expect(run(r, 120, () => 25).seen).not.toContain('level');
 });
 
+test('解像度で速くならず元に戻したあとでも、重くなればすぐ下げる', () => {
+  const q = new AutoQuality('high', true);
+  run(q, 6, () => 20);
+  expect(q.ratio).toBe(2);
+  run(q, 5, fill(12));
+  expect(q.ratio).toBeLessThan(1.4);
+});
+
 test('省電力で30コマの画面では、画質を下げない', () => {
   const q = new AutoQuality('high', true);
   const a = run(q, 60, fill(3), { hz: 30 });

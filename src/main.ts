@@ -640,7 +640,7 @@ function begin() {
     if (beat) {
       beat.push(raw * 1000);
       if (beat.length < 9) return;
-      quality.setBeat(beat.sort((a, b) => a - b)[4]);
+      quality.setBeat(beat.sort((a, b) => a - b)[2]);
       beat = null;
       layout();
     }
