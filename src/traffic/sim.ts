@@ -69,6 +69,8 @@ export class TrafficSim {
   private closeAt = { x: Infinity, z: 0 };
 
   private fork = new Map<number, number>();
+  /** 分かれて離れたあと、また近づく経路：もう近づかなくなるまでの長さ */
+  private again = new Map<number, number>();
   /** 右折の経路ごとの、対向車を待つ位置 */
   private spots = new Map<number, number>();
 
@@ -81,11 +83,19 @@ export class TrafficSim {
       if (l.prev.length !== 1) continue;
       const twins = net.lanes[l.prev[0]].next.filter((id) => id !== l.id);
       if (!twins.length) continue;
+      const far = (id: number, s: number) => { pointAt(net.lanes[id], Math.min(s, net.lanes[id].len), pf); return Math.hypot(pt.x - pf.x, pt.z - pf.z) > 2.4; };
       let s = 0;
       for (; s < l.len; s += 1) {
         pointAt(l, s, pt);
-        if (twins.every((id) => { pointAt(net.lanes[id], Math.min(s, net.lanes[id].len), pf); return Math.hypot(pt.x - pf.x, pt.z - pf.z) > 2.4; })) break;
+        if (twins.every((id) => far(id, s))) break;
       }
+      // 斜めの広い交差点では、一度離れたあとで、また近づくことがある
+      let again = 0;
+      if (l.junction >= 0) for (let q = Math.floor(l.len); q > s; q--) {
+        pointAt(l, q, pt);
+        for (const id of twins) for (let d = -12; d <= 12; d += 2) if (q + d < net.lanes[id].len && !far(id, q + d)) again = Math.max(again, q + 1, q + d + 1);
+      }
+      if (again > s) this.again.set(l.id, again);
       this.fork.set(l.id, s);
     }
     this.eye = { x: avoid.x, z: avoid.z };
@@ -245,6 +255,20 @@ export class TrafficSim {
     const fork = this.fork.get(c.lane.id) ?? 0;
     if (fork && c.s < fork + 8) for (const id of this.net.lanes[c.lane.prev[0]].next) if (id !== c.lane.id)
       for (const o of this.byLane.get(id) ?? []) if (o.s > c.s && o.s - o.length / 2 < fork) follow(Math.max(0.1, o.s - o.length / 2 - front), v - o.v, 2.2);
+    // となりの経路を先に進んで、自分の行く手へ戻ってくる車。道のりは比べられないので、実際の位置で見る
+    if (c.s < (this.again.get(c.lane.id) ?? 0)) for (const id of this.net.lanes[c.lane.prev[0]].next) if (id !== c.lane.id) {
+      const twin = this.net.lanes[id];
+      const blocks = (o: AiCar, s: number) => {
+        if (s <= c.s || Math.hypot(o.x - c.x, o.z - c.z) > 30) return;
+        const [bx, bz] = [o.x + Math.sin(o.yaw) * o.length * 0.4, o.z + Math.cos(o.yaw) * o.length * 0.4];
+        for (let q = front; q < Math.min(c.lane.len, front + 24); q += 1) {
+          pointAt(c.lane, q, pt);
+          if (Math.min(Math.hypot(pt.x - o.x, pt.z - o.z), Math.hypot(pt.x - bx, pt.z - bz)) < 2.4) { follow(Math.max(0.1, q - front), v - o.v, 2.2); return; }
+        }
+      };
+      for (const o of this.byLane.get(id) ?? []) blocks(o, o.s);
+      for (const n of twin.next) for (const o of this.byLane.get(n) ?? []) if (o.prevLane === twin && o.s < 12) blocks(o, twin.len + o.s);
+    }
 
     // 交差点の手前
     const end = c.lane.len - front;
@@ -386,7 +410,7 @@ export class TrafficSim {
         if (tie && (o.id > c.id || this.byLane.get(src.id)!.some((q) => q !== o && q.s > o.s))) continue;
         // 黄色で止まる対向車は待たずに、右折を終える
         if (light === 'y' && !(o.next.turn > 0) && (o.hold || src.len - o.s - o.length / 2 > (o.v * o.v) / 6)) continue;
-        const d = src.len - o.s - o.length / 2 + other.len * 0.4;
+        const d = src.len - o.s - o.length / 2 + Math.min(other.len * 0.4, k.si);
         // 止まっている車も、これから速くなるものとして見る
         if (travelTime(Math.max(0, d), o.v, Math.max(o.v, src.limit * 0.9)) < clear + margin) return false;
       }

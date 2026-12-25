@@ -4,8 +4,10 @@ export interface Conflict {
   lane: number;
   /** 自分の経路上での交差位置 */
   s: number;
-  /** 相手の経路上での交差位置 */
+  /** 相手の経路上での交差位置（通り抜けたと言えるところ） */
   so: number;
+  /** 相手の経路上で、近づきはじめるところ */
+  si: number;
 }
 
 export interface Lane {
@@ -155,12 +157,12 @@ export class LaneNet {
         const pb = dense(b);
         let hit: Conflict | null = null;
         for (const [ax, az, as] of pa) {
-          for (const [bx, bz, bs] of pb) if (Math.hypot(ax - bx, az - bz) < 2.3) { hit = { lane: b.id, s: as, so: bs }; break; }
+          for (const [bx, bz, bs] of pb) if (Math.hypot(ax - bx, az - bz) < 2.3) { hit = { lane: b.id, s: as, so: bs, si: bs }; break; }
           if (hit) break;
         }
         if (hit) {
           // 相手が通り抜けたと言える位置（最後に近づく点）
-          for (const [bx, bz, bs] of pb) for (const [ax, az] of pa) if (Math.hypot(ax - bx, az - bz) < 2.3) hit.so = Math.max(hit.so, bs);
+          for (const [bx, bz, bs] of pb) for (const [ax, az] of pa) if (Math.hypot(ax - bx, az - bz) < 2.3) { hit.so = Math.max(hit.so, bs); hit.si = Math.min(hit.si, bs); }
           a.conflicts.push(hit);
         }
       }
