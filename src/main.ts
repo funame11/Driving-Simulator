@@ -6,7 +6,7 @@ import type { Gear } from './physics/powertrain';
 import { LESSONS, lessonAt } from './lessons';
 import { Navigator } from './nav/navigator';
 import { onRoad } from './nav/town';
-import { AutoQuality, guessQuality, learn, recall } from './quality';
+import { AutoQuality, guessQuality, learn, lower, recall } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
 import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
@@ -223,7 +223,13 @@ function begin() {
 
   function change(kind: Change) {
     saveSettings(s);
-    if (kind === 'place') void busy(async () => { await world(); cold(); });
+    if (kind === 'place') {
+      if (s.quality === 'auto') {
+        quality = new AutoQuality(recall(s.place, guess), true);
+        session.setQuality(quality.level);
+      }
+      void busy(async () => { await world(); cold(); });
+    }
     else if (kind === 'quality') {
       learn(s.place, null);
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
@@ -618,6 +624,8 @@ function begin() {
 
   // ---- 毎コマの処理 ----
   let last = 0;
+  /** 何も描かずに、画面が書きかわる間隔を測っているところ */
+  let beat: number[] | null = null;
   const began = { day: 10 * 60 + 8, evening: 17 * 60 + 32, night: 20 * 60 + 45 };
   let stepT = 0;
   function frame(now: number) {
@@ -630,8 +638,17 @@ function begin() {
     }
     const raw = last ? (now - last) / 1000 : 1 / 60;
     last = now;
-    const change = quality.sample(raw);
-    if (change === 'ratio') layout();
+    if (beat) {
+      beat.push(raw * 1000);
+      if (beat.length < 9) return;
+      quality.setBeat(beat.sort((a, b) => a - b)[4]);
+      beat = null;
+      layout();
+    }
+    const change = quality.sample(raw, running);
+    if (change === 'probe') beat = [];
+    else if (change === 'later') learn(s.place, lower(quality.level));
+    else if (change === 'ratio') layout();
     else if (change === 'level') {
       learn(s.place, quality.level);
       session.setQuality(quality.level);

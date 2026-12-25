@@ -1,4 +1,4 @@
-import { CircleGeometry, Group, Mesh, type Vector3 } from 'three';
+import { BoxGeometry, CircleGeometry, Group, Mesh, Sphere, type Vector3 } from 'three';
 import { ColliderGrid, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { SignalSystem } from '../traffic/signals';
@@ -19,6 +19,8 @@ interface Slot {
   data: TileData | null;
   parts: TileParts | null;
   grid: ColliderGrid | null;
+  /** 区画の中身がすべて入る大きさ */
+  bound: Sphere | null;
   work: Generator | null;
   /** 読み込みに失敗し、次に試すまで待つ時刻 */
   retry: number;
@@ -29,6 +31,18 @@ interface Slot {
 const BELOW = 15;
 
 const key = (i: number, j: number) => `${i},${j}`;
+
+/** 中の形がすべて入る球 */
+function bound(root: Group) {
+  const all = new Sphere().makeEmpty();
+  const one = new Sphere();
+  for (const o of root.children as Mesh[]) {
+    if (!o.geometry) continue;
+    if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+    all.union(one.copy(o.geometry.boundingSphere!).applyMatrix4(o.matrix));
+  }
+  return all;
+}
 
 /**
  * 足立区の東側と、綾瀬から七光台へ向かう道。広いので、車のまわりの区画だけを取り寄せて作り、離れたら捨てる。
@@ -191,6 +205,11 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   /** 足りない区画を取り寄せ、持ち時間 ms のあいだだけ組み立てを進める */
   let want: { i: number; j: number; k: string; d: number }[] = [];
   const wantAt = { x: Infinity, z: 0 };
+  /** 近くの区画がまだなら急ぎ、遠くだけなら、滑らかに走れるように少しずつ作る */
+  const pace = () => {
+    const next = want.find((t) => !slots.get(t.k)?.grid);
+    return !next ? 0 : next.d < 200 ? 4 : next.d < 320 ? 2.5 : 1.2;
+  };
   const step = (x: number, z: number, ms: number) => {
     // 並べ直しは、少し動くごとでよい
     if (Math.hypot(x - wantAt.x, z - wantAt.z) > 6) {
@@ -201,7 +220,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     for (const t of want) {
       if (busy >= 4) break;
       let s = slots.get(t.k);
-      if (!s) slots.set(t.k, (s = { i: t.i, j: t.j, data: null, parts: null, grid: null, work: null, retry: 0, gone: false }));
+      if (!s) slots.set(t.k, (s = { i: t.i, j: t.j, data: null, parts: null, grid: null, bound: null, work: null, retry: 0, gone: false }));
       else if (s.data || !s.retry || performance.now() < s.retry) continue;
       s.retry = 0;
       void pull(s);
@@ -213,6 +232,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
         if (!s.work.next().done) continue;
         s.work = null;
         s.grid = new ColliderGrid(s.parts!.colliders);
+        s.bound = bound(s.parts!.root);
         field.dirty = true;
         postsAt.x = Infinity;
         if (s.parts!.lamps.length) lampsChanged = true;
@@ -225,6 +245,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const near: Collider[] = [];
   const all = <T,>(f: (p: TileParts) => T) => [...slots.values()].flatMap((s) => (s.grid ? [f(s.parts!)] : []));
   let sinceLamps = 0;
+  let ready: Group | null = null;
   const world: World = {
     id: 'route', name: '足立〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: FAR, lamps,
     map: routeMap(ix, src),
@@ -244,9 +265,18 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       }
       lampsChanged = true;
       sinceLamps = 9;
+      if (shot.size && !ready) {
+        // 写真のある建物に初めて近づいたときに止まらないよう、見えない見本を置いて、先にシェーダーを用意させる
+        ready = still(new Group());
+        ready.visible = false;
+        const g = new BoxGeometry();
+        g.setAttribute('color', g.getAttribute('normal').clone());
+        for (const x of m.wallSamples()) ready.add(new Mesh(g, x));
+        root.add(ready);
+      }
     },
     follow(x, z) {
-      step(x, z, low ? 3 : 4);
+      step(x, z, Math.min(low ? 3 : 4, pace()));
       return done(x, z, 24);
     },
     detail(eye: Vector3) {
@@ -266,6 +296,9 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       lamps.length = 0;
       for (const l of all((p) => p.lamps)) lamps.push(...l);
       world.onLamps?.();
+    },
+    cull(view, near) {
+      for (const s of slots.values()) if (s.bound) s.parts!.root.visible = view.intersectsSphere(s.bound) || gap(s, seen.x, seen.z) < near;
     },
     dispose() {
       for (const s of [...slots.values()]) drop(s);

@@ -106,6 +106,7 @@ export class PlayerCar {
     go(this.lamps.left, s.left ? 1 : 0);
     go(this.lamps.right, s.right ? 1 : 0);
     go(this.lamps.back, s.reverse ? 0.9 : 0);
+    // 消すときも明るさを0にするだけにする。ライトの数が変わると、すべてのシェーダーを作り直して止まってしまう
     const n = this.beams.length;
     for (const l of this.beams) {
       const high = s.lights === 3;
@@ -114,7 +115,6 @@ export class PlayerCar {
       l.target.position.y = high ? 0.2 : -0.6;
       l.target.position.z = this.frame.z(0) - (high ? 40 : 15);
       l.distance = high ? 170 : 75;
-      l.visible = s.lights >= 2;
     }
   }
 

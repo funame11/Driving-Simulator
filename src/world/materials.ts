@@ -5,6 +5,16 @@ import {
 import { photo } from '../assets';
 import { SignSheet } from './sign-sheet';
 
+// 消えているライトや、光の届かない所の計算を飛ばす。前照灯を消していても、重くならない
+ShaderChunk.lights_pars_begin = ShaderChunk.lights_pars_begin.replace(/(void getSpotLightInfo\([^)]*\) \{)/, `$1
+		if ( spotLight.color == vec3( 0.0 ) ) {
+			light.direction = vec3( 0.0, 1.0, 0.0 );
+			light.color = vec3( 0.0 );
+			light.visible = false;
+			return;
+		}`);
+ShaderChunk.lights_fragment_begin = ShaderChunk.lights_fragment_begin.replace(/(getSpotLightInfo\([\s\S]*?)(RE_Direct\( directLight,)/, '$1if ( directLight.visible ) $2');
+
 export type Quality = 'low' | 'mid' | 'high';
 
 let quality: Quality = 'mid';
@@ -600,6 +610,17 @@ export class Materials {
     m.customProgramCacheKey = () => `${src.customProgramCacheKey()}|near`;
     this.nears.set(src, m);
     return this.own(m);
+  }
+
+  /** 写真のある建物に使う材質の見本。先にシェーダーを用意しておくために使う */
+  wallSamples(): Material[] {
+    const { near } = this;
+    const blank = canvasTexture(4, 4, () => {});
+    const list: Material[] = [near.solid, near.metal, near.wall, near.glass, near.roof, this.own(this.photoWall(blank))];
+    const [facade] = this.facades.values();
+    const sign = [...this.signs].find(([k]) => !k.startsWith('d:'))?.[1];
+    for (const m of [facade, sign]) if (m) list.push(this.fading(m as Lit));
+    return list;
   }
 
   land(photoMap: Texture) {

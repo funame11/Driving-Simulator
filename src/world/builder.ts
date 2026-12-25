@@ -261,7 +261,7 @@ export class Builder {
   }
 
   /** 小さなまとまりを、区画をまたいで1つにする。影のない画質では、影の有無も区別しない */
-  private pack() {
+  private *pack() {
     const out: Bucket[] = [];
     const open = new Map<string, Bucket>();
     const flat = getQuality() === 'low';
@@ -285,6 +285,7 @@ export class Builder {
         out.push(b);
         continue;
       }
+      yield;
       const base = to.pos.length / 3;
       for (const f of ['pos', 'nor', 'uv', 'col'] as const) for (const v of b[f]) to[f].push(v);
       for (const v of b.idx) to.idx.push(v + base);
@@ -299,7 +300,7 @@ export class Builder {
   /** 1つずつ作る。長い道では、少しずつ何コマかに分けて進める */
   *steps(root: Group) {
     const [ox, oz] = this.origin;
-    for (const b of this.pack()) {
+    for (const b of yield* this.pack()) {
       if (ox || oz) for (let i = 0; i < b.pos.length; i += 3) {
         b.pos[i] -= ox;
         b.pos[i + 2] -= oz;

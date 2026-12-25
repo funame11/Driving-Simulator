@@ -100,7 +100,7 @@ function place(o: Mesh, t: TileData) {
 export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   const { m } = P;
   const { root, colliders } = out;
-  const b = new Builder(128, [t.x0, t.z0], 2400);
+  const b = new Builder(128, [t.x0, t.z0], 30000);
   const height = (x: number, z: number) => (x >= t.x0 && z >= t.z0 && x < t.x0 + t.size && z < t.z0 + t.size ? t.height(x, z) : P.height(x, z));
   /** 建物や塀や木を置く高さ */
   const k = new Kit(b, m, height);

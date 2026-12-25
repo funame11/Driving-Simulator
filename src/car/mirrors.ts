@@ -58,7 +58,7 @@ export class Mirrors {
   }
 
   /** 使っている視点だけを、順番に少しずつ更新する */
-  render(r: WebGLRenderer, scene: Scene, use: Record<ViewKey, boolean>, hide: Object3D[], eased = false) {
+  render(r: WebGLRenderer, scene: Scene, use: Record<ViewKey, boolean>, hide: Object3D[], eased = false, before: (cam: PerspectiveCamera) => void = () => {}) {
     const keys = (['left', 'right', 'room', 'back'] as const).filter((k) => use[k]);
     if (!keys.length) return;
     if (use.back) this.guide.update();
@@ -71,6 +71,7 @@ export class Mirrors {
       const k = keys[this.turn++ % keys.length];
       r.setRenderTarget(this.target[k]);
       r.clear();
+      before(this.cam[k]);
       r.render(scene, this.cam[k]);
       this.fresh[k] = true;
     }
