@@ -9,6 +9,7 @@ import { buildRoute } from '../src/world/route';
 import { loadTile, parseIndex, type RouteIndex } from '../src/world/route-data';
 import type { World } from '../src/world/types';
 import { source } from './route-kit';
+import { parseNames } from '../src/world/route-signs';
 
 let w: World;
 let ix: RouteIndex;
@@ -98,3 +99,42 @@ describe('足立〜野田', () => {
     expect(v.kmh).toBeGreaterThan(12);
   }, 60000);
 });
+
+test('看板・標識・街路樹・町名のデータが、街のデータと合っている', async () => {
+  const names = await parseNames(await source.names());
+  expect(names.ref.length).toBe(ix.edges.length);
+  expect(names.et.length).toBe(ix.edges.length);
+  for (const l of names.et) for (const i of l) expect(names.towns[i]).toBeDefined();
+  // 案内標識は、信号のある交差点へ向かう道にあり、行き先が書いてある
+  expect(names.guide.length).toBeGreaterThan(100);
+  for (const [e, end, list] of names.guide) {
+    expect(ix.nodes[end ? ix.edges[e].b : ix.edges[e].a].signal).toBe(true);
+    expect(list.some(([, , , to]) => to), `${e}`).toBe(true);
+  }
+  // 施設の名前は、ある建物に付いている
+  for (const key of ['-15,52', '-6,46', '3,-32']) {
+    const list = names.places[key];
+    if (!list) continue;
+    const [i, j] = key.split(',').map(Number);
+    const t = await loadTile(source, i, j, ix.tile);
+    for (const [n, face, name] of list) {
+      expect((n as number) * 9, String(name)).toBeLessThan(t.get('bldg').length);
+      expect([0, 1, 2, 3]).toContain(face);
+    }
+  }
+});
+
+test('今いる町と道の名前が分かる', () => {
+  const at = (name: string) => { const s = w.spawns.find((q) => q.name === name)!; return w.place!(s.x, s.z)!; };
+  expect(at('北千住駅の近く（国道4号）')).toMatchObject({ city: '足立区', road: '日光街道（国道4号）' });
+  expect(at('七光台駅の前').city).toBe('野田市');
+  expect(at('大谷田（環七通り）').road).toBe('環七通り（都道318号）');
+});
+
+test('名前のデータが取り寄せられなくても、街は開ける', async () => {
+  const v = await buildRoute(new Materials(), { ...source, names: () => Promise.reject(new Error('通信できない')) });
+  const s = v.spawns[0];
+  await v.load!(s.x, s.z);
+  expect(v.follow!(s.x, s.z)).toBe(true);
+  expect(v.place!(s.x, s.z)?.city).toBe('');
+}, 60000);

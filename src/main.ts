@@ -61,6 +61,7 @@ function begin() {
   let chart: Chart | null = null;
   let mapFrom: 'start' | 'drive' = 'drive';
   let road = '';
+  let [city, town] = ['', ''];
   let miniT = 0;
   let roadT = 0;
   controls.device = coarse ? 'touch' : 'key';
@@ -130,7 +131,7 @@ function begin() {
     chart = map ? new Chart(map) : null;
     hud.mini.chart = chart;
     session.carMap = chart && ((g, w, hh) => hud.mini.copy(g, w, hh, marks()));
-    road = '';
+    road = city = town = '';
     if (nav && place) {
       const { x, z, yaw } = session.here;
       nav.begin(nav.preview(place, x, z, yaw));
@@ -179,11 +180,17 @@ function begin() {
     roadT -= dt;
     if (roadT <= 0) {
       roadT = 1;
-      road = onRoad(nav.map, x, z, 14, true)?.road.name ?? session.world.name;
+      const at = session.world.place?.(x, z);
+      road = (at?.road || onRoad(nav.map, x, z, 14, true)?.road.name) ?? session.world.name;
+      if (at) town = at.city + at.town;
+      if (at?.city && at.city !== city) {
+        if (city) hud.say(`${at.city}に入りました`, 3, true);
+        city = at.city;
+      }
     }
     if (miniT <= 0) {
       miniT = 0.1;
-      hud.mini.draw(marks(), v.kmh, nav.now, road, session.env.night > 0.5);
+      hud.mini.draw(marks(), v.kmh, nav.now, road, session.env.night > 0.5, town);
     }
   }
 
