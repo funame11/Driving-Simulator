@@ -145,7 +145,11 @@ export class Router {
   /** 目的地の円の中にある点。なければ、いちばん近い車線の点 */
   private goals(p: Place) {
     const out: number[] = [];
-    const ok = (q: number) => this.net.lanes[this.lane[q]].junction < 0;
+    // 行き止まりの車線は、通行止めの柵の手前までにする
+    const ok = (q: number) => {
+      const l = this.net.lanes[this.lane[q]];
+      return l.junction < 0 && (l.next.length > 0 || l.len - l.s[q - this.first[l.id]] > 12);
+    };
     this.near(p.x, p.z, p.r, (q) => { if (ok(q)) out.push(q); });
     for (let r = 40; !out.length && r < 700; r *= 2) {
       let best = Infinity;
