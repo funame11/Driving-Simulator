@@ -1,3 +1,3 @@
 import { navTest } from './route-kit';
 
-navTest(1, 3);
+navTest(1, 6);

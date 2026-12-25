@@ -1,9 +1,7 @@
 import type { Quality } from './world/materials';
 
-/** 自動のとき、最初から描く画素の数の上限。余裕があれば、少しずつ細かくしていく */
-const START = 4.2e6;
 const MAX: Record<Quality, number> = { low: 1.25, mid: 1.5, high: 2 };
-const MIN: Record<Quality, number> = { low: 0.5, mid: 0.65, high: 0.75 };
+const MIN: Record<Quality, number> = { low: 0.6, mid: 0.7, high: 0.8 };
 
 /** 最初の画質を、端末の種類から決める */
 export function guessQuality(gl: WebGLRenderingContext | WebGL2RenderingContext): Quality {
@@ -12,44 +10,11 @@ export function guessQuality(gl: WebGLRenderingContext | WebGL2RenderingContext)
   const gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
   if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) return 'low';
   if (matchMedia('(pointer: coarse)').matches) return (nav.deviceMemory ?? 4) < 4 || (nav.hardwareConcurrency ?? 6) < 6 ? 'low' : 'mid';
-  return levelFor(gpu);
-}
-
-/** パソコンの GPU の名前から決める。CPU に内蔵の GPU は、標準の画質から始める */
-export const levelFor = (gpu: string): Quality =>
-  /intel(?!.*\barc\b)|radeon(\(tm\))? (graphics|vega \d+ graphics|r\d graphics)|mali|adreno/i.test(gpu) ? 'mid' : 'high';
-
-const ORDER: Quality[] = ['low', 'mid', 'high'];
-const LEARNED = 'driving-simulator:level';
-const KEEP = 3 * 24 * 3600 * 1000;
-type Learned = Record<string, { level: Quality; at: number }>;
-
-function learned(): Learned {
-  try {
-    return JSON.parse(localStorage.getItem(LEARNED) ?? '{}') ?? {};
-  } catch {
-    return {};
-  }
-}
-
-/** 前にこの場所で画質を下げていたら、最初からその画質で始める。運転中に作り直して止まるのを防ぐ */
-export function recall(place: string, guess: Quality): Quality {
-  const l = learned()[place];
-  return l && Date.now() - l.at < KEEP && ORDER.includes(l.level) && ORDER.indexOf(l.level) < ORDER.indexOf(guess) ? l.level : guess;
+  return 'high';
 }
 
 /** 1つ下の画質 */
-export const lower = (q: Quality): Quality => (q === 'high' ? 'mid' : 'low');
-
-/** 下げた画質を場所ごとに覚える。level が null なら、すべて忘れる */
-export function learn(place: string, level: Quality | null) {
-  try {
-    if (level) localStorage.setItem(LEARNED, JSON.stringify({ ...learned(), [place]: { level, at: Date.now() } }));
-    else localStorage.removeItem(LEARNED);
-  } catch {
-    // 保存できなければ、次も同じように測って決める
-  }
-}
+const lower = (q: Quality): Quality => (q === 'high' ? 'mid' : 'low');
 
 /** 目標とする1コマの時間 [ms] */
 const GOAL = 1000 / 60;
@@ -63,7 +28,7 @@ interface Rung {
 
 /**
  * 1秒に60コマを保つように、解像度と画質を自動で調整する。
- * 重ければすぐ下げ、余裕が続いたら1段ずつ戻す。戻して重くなったら、しばらくはその段を試さない。
+ * いちばんきれいな状態から始め、重いときだけ下げる。余裕が続いたら1段ずつ戻す。戻して重くなったら、しばらくはその段を試さない。
  */
 export class AutoQuality {
   private rungs: Rung[] = [];
@@ -84,10 +49,14 @@ export class AutoQuality {
   private from: { at: number; ms: number } | null = null;
   /** 下げても速くならないので、しばらく測らない [s] */
   private rest = 0;
+  /** 休み始めたときの1コマの時間 */
+  private idle = 0;
   private probed = false;
+  /** 解像度を下げきっても、30コマを割っている回数 */
+  private awful = 0;
 
   constructor(public level: Quality, private auto: boolean) {
-    this.climb(auto ? Math.sqrt(START / Math.max(1, innerWidth * innerHeight)) : Infinity);
+    this.climb(Infinity);
   }
 
   /** 段を作り、解像度が limit を超えない、いちばんよい段から始める */
@@ -100,7 +69,7 @@ export class AutoQuality {
     const i = this.rungs.findIndex((r) => r.ratio <= limit);
     this.at = i < 0 ? this.rungs.length - 1 : i;
     this.from = null;
-    this.bad = this.calm = 0;
+    this.bad = this.calm = this.awful = 0;
   }
 
   get max() {
@@ -126,16 +95,16 @@ export class AutoQuality {
   setBeat(ms: number) {
     const goal = Math.min(50, Math.max(GOAL, ms));
     // 画面のほうが遅いのなら、下げた解像度を元に戻す
-    if (goal > GOAL * 1.2) this.climb(1.5);
+    if (goal > GOAL * 1.2) this.climb(Infinity);
     this.goal = goal;
     this.pause(0.5);
   }
 
   /**
    * 1コマの時間を渡す。変更が必要なら、次のどれかを返す。
-   * ratio 解像度を変えた、level 画質を下げた、later 次に開くときは画質を下げたほうがよい、probe 画面の間隔を測ってほしい
+   * ratio 解像度を変えた、level 画質を下げた、probe 画面の間隔を測ってほしい
    */
-  sample(dt: number, running = true): 'ratio' | 'level' | 'later' | 'probe' | null {
+  sample(dt: number, running = true): 'ratio' | 'level' | 'probe' | null {
     // 別の画面から戻ったときや、1回だけの引っかかりは数えない
     if (!this.auto || dt > 0.5) return null;
     if (this.skip > 0) {
@@ -150,7 +119,9 @@ export class AutoQuality {
     const span = this.sum;
     this.sum = this.n = this.worst = 0;
     this.tried += span;
-    if ((this.rest -= span) > 0) return null;
+    // 休んでいる間も、前よりはっきり重くなったら、すぐに測り直す
+    if ((this.rest -= span) > 0 && ms < this.idle * 1.2) return null;
+    this.rest = 0;
     return ms > this.goal * 1.08 ? this.down(ms) : this.up(span, running);
   }
 
@@ -179,7 +150,9 @@ export class AutoQuality {
       this.probed = true;
       return 'probe';
     }
-    if (this.level !== 'low' && over > 1.6) {
+    // 見た目が大きく変わり、作り直しで止まるので、30コマを割る状態が続いたときだけ画質を下げる
+    if (this.level !== 'low' && over > 2) {
+      if (++this.awful < 8) return null;
       this.level = lower(this.level);
       this.climb(1);
       return 'level';
@@ -188,12 +161,14 @@ export class AutoQuality {
     const back = futile && this.from.at !== this.at;
     if (back) this.at = this.from.at;
     this.from = null;
+    this.awful = 0;
     this.rest = 20;
-    return back ? 'ratio' : 'later';
+    this.idle = ms;
+    return back ? 'ratio' : null;
   }
 
   private up(span: number, running: boolean) {
-    this.bad = 0;
+    this.bad = this.awful = 0;
     this.from = null;
     if (this.tried > 5 && this.tried < Infinity) {
       this.tried = Infinity;

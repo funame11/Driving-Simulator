@@ -31,7 +31,8 @@ export function photo(name: string, data = false): Texture | null {
   const t = new Texture(im);
   t.colorSpace = data ? NoColorSpace : SRGBColorSpace;
   t.wrapS = t.wrapT = RepeatWrapping;
-  t.anisotropy = 8;
+  // 凹凸の絵は、斜めから見た細かさを控えめにしても違いが分からない
+  t.anisotropy = data ? 2 : 8;
   t.needsUpdate = true;
   return t;
 }

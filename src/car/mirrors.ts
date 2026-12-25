@@ -17,6 +17,8 @@ export class Mirrors {
   private fresh: Record<ViewKey, boolean> = { left: false, right: false, room: false, back: false };
   /** 1回の描画で更新する枚数 */
   private perFrame: number;
+  /** 画質ごとの、いちばん細かい大きさ */
+  private full: Record<ViewKey, [number, number]>;
 
   constructor(car: PlayerCar, quality: Quality, far: number) {
     const k = quality === 'high' ? 2 : quality === 'mid' ? 1.4 : 1;
@@ -24,6 +26,7 @@ export class Mirrors {
     const truck = car.vehicle.spec.body.style === 'truck';
     const rt = (w: number, h: number) => new WebGLRenderTarget(Math.round(w * k), Math.round(h * k), { type: HalfFloatType, samples: quality === 'high' ? 4 : quality === 'mid' ? 2 : 0 });
     this.target = { left: rt(...((truck ? [130, 256] : [256, 172]) as [number, number])), right: rt(...((truck ? [130, 256] : [256, 172]) as [number, number])), room: rt(384, 100), back: rt(320, 187) };
+    this.full = Object.fromEntries(Object.entries(this.target).map(([k, t]) => [k, [t.width, t.height]])) as Record<ViewKey, [number, number]>;
     const reach = Math.min(far, quality === 'low' ? 170 : 320);
     const make = (key: ViewKey, fov: number, near: number) => {
       const t = this.target[key];
@@ -57,6 +60,19 @@ export class Mirrors {
     for (const s of ['left', 'right', 'room'] as const) car.interior.setMirrorTexture(s, this.target[s].texture);
   }
 
+  /** 画面に映る幅 [画面の画素] に合わせて、描く細かさを決める。見える大きさより少し細かく描けば、違いは分からない */
+  fit(shown: Record<ViewKey, number>) {
+    for (const k of ['left', 'right', 'room', 'back'] as const) {
+      const [w, h] = this.full[k];
+      // 少しの違いで作り直さないように、8段階にする
+      const s = Math.min(1, Math.ceil(((shown[k] * 1.2) / w) * 8) / 8);
+      const t = this.target[k];
+      if (t.width === Math.round(w * s)) continue;
+      t.setSize(Math.round(w * s), Math.round(h * s));
+      this.fresh[k] = false;
+    }
+  }
+
   /** 使っている視点だけを、順番に少しずつ更新する */
   render(r: WebGLRenderer, scene: Scene, use: Record<ViewKey, boolean>, hide: Object3D[], eased = false, before: (cam: PerspectiveCamera) => void = () => {}) {
     const keys = (['left', 'right', 'room', 'back'] as const).filter((k) => use[k]);
@@ -70,7 +86,6 @@ export class Mirrors {
     for (let i = 0; i < n; i++) {
       const k = keys[this.turn++ % keys.length];
       r.setRenderTarget(this.target[k]);
-      r.clear();
       before(this.cam[k]);
       r.render(scene, this.cam[k]);
       this.fresh[k] = true;
