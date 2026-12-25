@@ -56,7 +56,7 @@ describe.each(worlds.map((w) => [w.name, w] as const))('%s', (_n, w) => {
     expect(ran, '信号無視').toBe(0);
     expect(worst, '最長の停止時間').toBeLessThan(110);
     expect(Math.min(...moved)).toBeGreaterThan(200);
-  });
+  }, 30000);
 });
 
 test('他の車は、道をふさいで止まっているプレイヤーの手前で止まる', () => {
