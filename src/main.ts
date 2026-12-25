@@ -530,6 +530,7 @@ function begin() {
       bk = y + hh + 8 - st;
     }
     session.panels = panels;
+    session.fitMirrors();
     hud.place(panels);
     const css = document.body.style;
     css.setProperty('--mh', `${bottom}px`);

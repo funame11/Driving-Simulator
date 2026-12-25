@@ -13,7 +13,21 @@ ShaderChunk.lights_pars_begin = ShaderChunk.lights_pars_begin.replace(/(void get
 			light.visible = false;
 			return;
 		}`);
-ShaderChunk.lights_fragment_begin = ShaderChunk.lights_fragment_begin.replace(/(getSpotLightInfo\([\s\S]*?)(RE_Direct\( directLight,)/, '$1if ( directLight.visible ) $2');
+ShaderChunk.lights_fragment_begin = ShaderChunk.lights_fragment_begin.replace(/(getSpotLightInfo\([\s\S]*?)(RE_Direct\( directLight,)/, '$1if ( directLight.visible ) $2')
+  // 太陽と反対を向いた面には光が当たらないので、影も調べない
+  .replace(/(getDirectionalLightInfo\( directionalLight, directLight \);)([\s\S]*?)(RE_Direct\( directLight,)/, `$1
+		#ifndef USE_CLEARCOAT
+			directLight.visible = dot( geometryNormal, directLight.direction ) > 0.0;
+		#endif
+		$2if ( directLight.visible ) $3`);
+
+// 影のふちのぼかしは、遠くでは1画素より細かくて見えないので、1点だけ調べる
+ShaderChunk.shadowmap_pars_fragment = ShaderChunk.shadowmap_pars_fragment.replace(/(float getShadow\( sampler2DShadow [\s\S]*?if \( frustumTest \) \{)([\s\S]*?\) \* 0\.2;)/, `$1
+				if ( vViewPosition.z > 45.0 ) {
+					shadow = texture( shadowMap, shadowCoord.xyz );
+				} else {
+				$2
+				}`);
 
 export type Quality = 'low' | 'mid' | 'high';
 
@@ -239,8 +253,10 @@ export class Materials {
         float oil = smoothstep(0.72, 0.9, vnoise(vWp.xz * 0.9 + 31.0)) * 0.1;
         diffuseColor.rgb *= (1.0 - oil) * mix(1.0, 0.55, wet);`,
       rough: `
-        float pud = smoothstep(0.42, 0.72, vnoise(vWp.xz * 0.33) * 0.7 + vnoise(vWp.xz * 1.7) * 0.3);
-        roughnessFactor = mix(roughnessFactor, mix(0.42, 0.06, pud), wet);`,
+        if (wet > 0.0) {
+          float pud = smoothstep(0.42, 0.72, vnoise(vWp.xz * 0.33) * 0.7 + vnoise(vWp.xz * 1.7) * 0.3);
+          roughnessFactor = mix(roughnessFactor, mix(0.42, 0.06, pud), wet);
+        }`,
     }));
     const lawn = `
       #ifdef USE_MAP
