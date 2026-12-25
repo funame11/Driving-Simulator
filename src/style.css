@@ -232,6 +232,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-v
   [data-device="touch"] .corner .tools { left: var(--bx); }
   [data-device="touch"] .corner .back { left: calc(var(--bx) + var(--u) + 6px); }
   [data-device="touch"] .drawer { bottom: calc(44vh + 14px + var(--b)); width: 270px; }
+  .hud:has(.drawer:not([hidden])) .mini { display: none !important; }
 }
 
 /* ---- タッチ操作：縦向き ----
@@ -511,7 +512,7 @@ details[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px
 .only-icon .mini-icon { display: flex; align-items: center; gap: 8px; height: 48px; font-weight: 700; }
 .only-icon kbd { position: static; margin-left: 8px; background: var(--ink); color: var(--panel); }
 .mini.only-icon:not([hidden]) { display: flex; align-items: center; }
-.parking .mini, .hud:has(.drawer:not([hidden])) .mini { display: none !important; }
+.parking .mini, [data-device="key"] .hud:has(.drawer:not([hidden])) .mini { display: none !important; }
 
 .navi { display: none; width: max-content; max-width: 100%; padding: 4px; border-radius: 13px; background: var(--blue); color: #fff; }
 .navi.on { display: block; }
@@ -584,7 +585,7 @@ details[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px
 @media (orientation: portrait) {
   [data-device="touch"] .mini, [data-device="touch"] .nomirror .mini { top: auto; bottom: var(--deck); width: var(--mapw); height: clamp(92px, 14vh, 150px); }
   [data-device="touch"] .navi, [data-device="touch"] .nomirror .navi { top: auto; bottom: var(--deck); width: calc(100vw - var(--mapw) - 24px - var(--l) - var(--r)); max-width: 300px; }
-  .hud:has(.drawer:not([hidden])) .navi { display: none; }
+  [data-device="touch"] .hud:has(.drawer:not([hidden])) :is(.navi, .mini) { display: none !important; }
   [data-device="touch"] .go-main { padding: 6px 10px 7px 8px; }
   [data-device="touch"] .navi .go-icon svg { width: 44px !important; height: 44px !important; }
   [data-device="touch"] .navi b { font-size: 28px; }

@@ -228,7 +228,6 @@ export class Hud {
     const { left } = this.frames;
     this.root.classList.toggle('slim', left.hidden !== true && left.offsetHeight > left.offsetWidth);
     this.guideKey = '';
-    this.mini.measure();
   }
 
   update(dt: number, s: Session, limit: number | null) {
@@ -337,13 +336,13 @@ export class MiniMap {
   show(on: boolean, small: boolean) {
     this.root.hidden = !on;
     this.root.classList.toggle('only-icon', small);
-    this.measure();
   }
 
-  measure() {
+  /** 描く直前に、見えている大きさへ合わせる。隠れているあいだに変わっても、次に描くときに直る */
+  private measure() {
     const [w, hh] = [this.canvas.clientWidth, this.canvas.clientHeight];
     const r = Math.min(2, devicePixelRatio || 1);
-    if (this.size[0] === w && this.size[1] === hh && this.size[2] === r) return;
+    if (!w || !hh || (this.size[0] === w && this.size[1] === hh && this.size[2] === r)) return;
     this.size = [w, hh, r];
     this.canvas.width = Math.round(w * r);
     this.canvas.height = Math.round(hh * r);
@@ -355,6 +354,7 @@ export class MiniMap {
   }
 
   draw(m: Marks, kmh: number, g: Guidance | null, road: string, dark: boolean) {
+    this.measure();
     const want = g && !g.lost && g.d < 130 ? 1.25 : 1.1 - Math.min(0.65, Math.abs(kmh) / 90);
     this.k += (want - this.k) * 0.12;
     text(this.foot, g && !g.lost ? `${this.size[0] < 135 ? '' : 'あと '}${distance(g.left)}　${minutes(g.time)}` : road);
