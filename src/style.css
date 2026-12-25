@@ -381,6 +381,11 @@ details[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px
 .act:hover { background: #fff; }
 .act.main { background: var(--yellow); color: var(--on-yellow); }
 .act.main:hover { background: #ffd84f; }
+.real { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.real b { flex: 1 0 100%; font-size: 14px; }
+.real a { flex: 1 1 auto; min-height: 44px; padding: 4px 12px; border-radius: 10px; background: rgb(255 255 255 / .16); color: #fff; font-size: 14px; font-weight: 700; text-decoration: none; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.real a:hover { background: rgb(255 255 255 / .28); }
+.real svg { width: 16px; height: 16px; }
 .quick { flex: 0 1 360px; min-width: 0; padding: 14px 18px 6px; border-radius: 14px; background: var(--paper); color: var(--text); }
 .quick h2 { font-size: 16px; margin-bottom: 8px; }
 .quick .row { min-height: 46px; padding: 2px 0; }

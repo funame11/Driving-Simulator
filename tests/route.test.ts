@@ -1,3 +1,4 @@
+import { realView, routeLatLon } from '../src/world/real';
 import './canvas';
 import { Mesh, type Material } from 'three';
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -138,3 +139,15 @@ test('名前のデータが取り寄せられなくても、街は開ける', as
   expect(v.follow!(s.x, s.z)).toBe(true);
   expect(v.place!(s.x, s.z)?.city).toBe('');
 }, 60000);
+
+test('いまいる場所と向きから、本物の景色を見るページの宛先を作る', () => {
+  // 北千住の国道4号（tools/route/geo.py で求めた緯度と経度）。yaw は左回りなので、-90 度が東向き
+  const [lat, lon] = routeLatLon(-3655, 13342);
+  expect(lat).toBeCloseTo(35.749755, 5);
+  expect(lon).toBeCloseTo(139.799529, 5);
+  const v = realView(lat, lon, -Math.PI / 2);
+  expect(v.google).toBe('https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=35.749755%2C139.799529&heading=90');
+  expect(v.apple).toBe('https://maps.apple.com/look-around?coordinate=35.749755,139.799529');
+  expect(realView(lat, lon, Math.PI / 2).google).toContain('heading=270');
+  expect(realView(lat, lon, 0).google).toContain('heading=0');
+});

@@ -3,6 +3,7 @@ import type { TownMap } from '../nav/town';
 import type { Collider, ColliderGrid, Ground } from '../physics/ground';
 import type { LaneNet } from '../traffic/lanes';
 import type { SignalSystem } from '../traffic/signals';
+import type { RealView } from './real';
 
 export interface Spawn {
   name: string;
@@ -40,6 +41,8 @@ export interface World {
   map?: TownMap;
   /** その場所の、町と道の名前 */
   place?: (x: number, z: number) => { city: string; town: string; road: string } | null;
+  /** 実際の同じ場所を、道から見た写真のページ */
+  real?: (x: number, z: number, yaw: number) => RealView;
   /** 走らせる他の車の台数 */
   traffic: number;
   /** 見える距離 [m] */
