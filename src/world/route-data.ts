@@ -124,6 +124,8 @@ export class TileData {
   private kind: Uint8Array;
   private curb: Int8Array;
   readonly names: Record<string, string>;
+  /** いちばん高い水面 [cm] */
+  private wet = -Infinity;
   /** 遠くで見せる、建物の写真 */
   walls: Walls | null = null;
 
@@ -140,6 +142,8 @@ export class TileData {
     this.kind = get('kind') as Uint8Array;
     this.curb = get('curbD') as Int8Array;
     this.names = head.names ?? {};
+    const L = get('watL');
+    for (let k = 1; k < L.length; k += 2) this.wet = Math.max(this.wet, L[k]);
   }
 
   /** 描いている面と同じ高さ。升目は、段差のあるところは 1 m、道のあるところは 4 m、ほかは 8 m */
@@ -187,6 +191,13 @@ export class TileData {
     const i = Math.max(0, Math.min(SIDE - 1, Math.round(x - this.x0)));
     const j = Math.max(0, Math.min(SIDE - 1, Math.round(z - this.z0)));
     return this.kind[j * SIDE + i];
+  }
+
+  /** 草の生える、土の見えている所か。橋の脇と水面を除く */
+  bare(x: number, z: number) {
+    if (this.kindAt(x, z) !== 0) return false;
+    const y = this.under(x, z);
+    return Math.abs(this.base(x, z) - y) < 0.3 && y * 100 > this.wet;
   }
 
   /** 敷地は、となりの歩道と同じ高さから、4 m かけて地面の高さへ下がる */

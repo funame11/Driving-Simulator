@@ -467,12 +467,33 @@ def spawns():
             if best is None or r[k]<best[0]:best=(r[k],i,float(e['s'][k]),1 if c>0 else 0)
         out.append([name,best[1],round(best[2] if name!='七光台駅の前' else 24,1),best[3]]);print('spawn',name,best)
     return out
+def decks(E,HT):
+    """橋の上では、道の幅を、高さが車道とそろっている所までにする。手すりを、橋の外に浮かせないため"""
+    H=HT['H'][::2,::2];sh=HT['sharp']     # 区画と同じ、4 m の升目
+    def at(x,z):
+        c=sh.get((int(x//8),int(z//8)))
+        if c is not None:return float(c[0][int(z%8+.5),int(x%8+.5)])
+        u,v=(x-HT['X0'])/4,(z-HT['Z0'])/4;i,j=int(u),int(v);a,b=u-i,v-j;return float((H[j,i]*(1-a)+H[j,i+1]*a)*(1-b)+(H[j+1,i]*(1-a)+H[j+1,i+1]*a)*b)
+    for e in E:
+        L=e['W'][:,0]-e['off'];R=e['W'][:,1]+e['off'];e['LR']=[L.copy(),R.copy()]
+        if not e['bridge']:continue
+        d=np.gradient(e['C'],axis=0);d/=np.maximum(np.hypot(*d.T),1e-6)[:,None];n=np.c_[d[:,1],-d[:,0]]
+        for s0,s1 in e['bridge']:
+            I=np.where((e['s']>=s0-6)&(e['s']<=s1+6))[0]
+            for k,g in((0,1),(1,-1)):
+                w=e['LR'][k][I].copy();lo=e['car'][I]/2+.6
+                for m,i in enumerate(I):
+                    y=at(*e['C'][i])
+                    while w[m]>lo[m] and y-at(*(e['C'][i]+n[i]*(w[m]+.15)*g))>.3:w[m]-=.2
+                if (w>e['LR'][k][I]-.1).all():continue
+                q=7;f=np.array([w[max(0,m-q):m+q+1].min() for m in range(len(w))]);e['LR'][k][I]=np.array([f[max(0,m-q):m+q+1].mean() for m in range(len(w))])
 def edges(E):
     o=[];cm=lambda a:[round(float(v)*100) for v in a];dl=lambda a:[a[0]]+[b-c for c,b in zip(a,a[1:])]
-    for e in E:o.append(dict(a=e['a'],b=e['b'],name=e['name'],x=dl(cm(e['C'][:,0])),z=dl(cm(e['C'][:,1])),h=dl(cm(e['h'] if 'h' in e else e['s']*0)),car=[round(float(v)*20) for v in e['car']],L=[round(float(v)*20) for v in e['W'][:,0]-e['off']],R=[round(float(v)*20) for v in e['W'][:,1]+e['off']],lw=e['lw'],sh=e['sh'],two=bool(e['two']),pk=e['pk'],taper=e['taper'],stop=[round(float(v),1) for v in e['stop']],flare=e['flare'],bridge=[[round(float(q),1) for q in b] for b in e['bridge']],limit=e['limit'],big=e['big'],both=e['both'],n=e['nl'],ow=int(e['ow']),inner=int(e['inner'])))
+    for e in E:o.append(dict(a=e['a'],b=e['b'],name=e['name'],x=dl(cm(e['C'][:,0])),z=dl(cm(e['C'][:,1])),h=dl(cm(e['h'] if 'h' in e else e['s']*0)),car=[round(float(v)*20) for v in e['car']],L=[round(float(v)*20) for v in e['LR'][0]],R=[round(float(v)*20) for v in e['LR'][1]],lw=e['lw'],sh=e['sh'],two=bool(e['two']),pk=e['pk'],taper=e['taper'],stop=[round(float(v),1) for v in e['stop']],flare=e['flare'],bridge=[[round(float(q),1) for q in b] for b in e['bridge']],limit=e['limit'],big=e['big'],both=e['both'],n=e['nl'],ow=int(e['ow']),inner=int(e['inner'])))
     return o
 points=lambda N:[dict(x=round(n['x'],2),z=round(n['z'],2),h=round(float(n.get('h',0)),2),signal=n['signal'],end=n['end'],c=n['c'],**({'name':n['name']} if n.get('name') else {})) for n in N]
 def index():
+    decks(S['E'],S['H'])
     return dict(nodes=points(S['N']),edges=edges(S['E']),tiles=TILES,tile=TILE,
       side=[[round(float(v),2) for v in t] for t in S['tr']],rail=[np.round(r,2).tolist() for r in S['rail']],bridges=[[np.round(np.array(p),2).tolist(),w] for p,w in S['br']],over=S['over'],spawns=spawns(),signals=signals(),stops=[[round(x,1),round(z,1),t['highway'],t.get('name','')] for x,z,t in S['pts']])
 if __name__=='__main__':

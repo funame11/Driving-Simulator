@@ -26,7 +26,7 @@ interface Slot {
 }
 
 /** 遠くの土地を敷く、道の高さからの深さ。川底よりも下 [m] */
-const BELOW = 9;
+const BELOW = 15;
 
 const key = (i: number, j: number) => `${i},${j}`;
 
@@ -111,7 +111,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   root.add(signals.buildMesh());
   const poleGrid = new ColliderGrid(poles);
 
-  const field = new Field(m, (x, z) => slot(x, z)?.kindAt(x, z) ?? 1, height);
+  const field = new Field(m, (x, z) => slot(x, z)?.bare(x, z) ? 0 : 1, height);
   root.add(field.root);
 
   // 作っていない遠くの土地。白く抜けて見えないように、低いところに敷いておく
