@@ -38,6 +38,8 @@ export interface World {
   signals: SignalSystem | null;
   /** 地図とナビのための情報。なければ、地図は使えない */
   map?: TownMap;
+  /** その場所の、町と道の名前 */
+  place?: (x: number, z: number) => { city: string; town: string; road: string } | null;
   /** 走らせる他の車の台数 */
   traffic: number;
   /** 見える距離 [m] */

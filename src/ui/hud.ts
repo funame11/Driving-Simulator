@@ -313,7 +313,9 @@ export class MiniMap {
   chart: Chart | null = null;
   private canvas = h('canvas');
   private g = this.canvas.getContext('2d')!;
-  private foot = h('span', { class: 'mini-foot' });
+  private town = h('small');
+  private road = h('span');
+  private foot = h('span', { class: 'mini-foot' }, this.town, this.road);
   private size = [0, 0, 1];
   private k = 1;
 
@@ -344,10 +346,11 @@ export class MiniMap {
     return { w, h: hh, x: me.x, z: me.z, ax: 0.5, ay: (Math.max(hh * 0.5, hh - 28) * 0.8) / hh, k, up: me.yaw, dark };
   }
 
-  draw(m: Marks, kmh: number, g: Guidance | null, road: string, dark: boolean) {
+  draw(m: Marks, kmh: number, g: Guidance | null, road: string, dark: boolean, town = '') {
     const want = g && !g.lost && g.d < 130 ? 1.25 : 1.1 - Math.min(0.65, Math.abs(kmh) / 90);
     this.k += (want - this.k) * 0.12;
-    text(this.foot, g && !g.lost ? `${this.size[0] < 135 ? '' : 'あと '}${distance(g.left)}　${minutes(g.time)}` : road);
+    text(this.town, town);
+    text(this.road, g && !g.lost ? `${this.size[0] < 135 ? '' : 'あと '}${distance(g.left)}　${minutes(g.time)}` : road);
     const [w, hh, r] = this.size;
     if (!this.chart || !w || !hh || !m.me) return;
     this.g.setTransform(r, 0, 0, r, 0, 0);

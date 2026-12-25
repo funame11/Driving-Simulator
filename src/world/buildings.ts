@@ -14,6 +14,12 @@ export interface BuildingOptions {
   wall?: number;
   /** 1階も住まいにする */
   home?: boolean;
+  /** 1階の作りを、場所ごとに決める */
+  floor?: (f: Face, w: number, h: number) => void;
+  /** 横の壁に、階の境目の筋と小窓を足す */
+  relief?: boolean;
+  /** 大通りに向いた、横の壁（1 右、3 左） */
+  street?: number;
 }
 
 /** 建物の1つの面。u は外から見て右向き、v は高さ、out は壁からの出っぱり */
@@ -148,7 +154,15 @@ export function shopfronts(k: Kit) {
       if (S) { g.fillStyle = 'rgb(0,14,60)'; g.fillRect(0, y, 1024, 256); bars(y, 8, ''); return; }
       g.fillStyle = C ? '#b4bab6' : '#e9f2f4'; g.fillRect(0, y, 1024, 256);
       g.fillStyle = C ? '#dfe5e4' : '#ffffff'; for (let i = 0; i < 9; i++) g.fillRect(20 + i * 116, y + 26, 82, 8);
-      for (let s = 0; s < 4; s++) for (let x = 0; x < 1024; x += 9) { g.fillStyle = pick(r, goods); g.globalAlpha = C ? 0.8 : 0.75; g.fillRect(x, y + 88 + s * 38 + r() * 6, 8, 30); }
+      // 棚と品物。奥は暗く、品物の大きさはばらばらにする
+      if (C) { const gd = g.createLinearGradient(0, y + 40, 0, y + 250); gd.addColorStop(0, 'rgba(70,74,74,.25)'); gd.addColorStop(1, 'rgba(40,42,44,.75)'); g.fillStyle = gd; g.fillRect(0, y + 40, 1024, 216); }
+      for (let s = 0; s < 3; s++) for (let u = 0; u < 7; u++) {
+        const [x0, base] = [30 + u * 146 + r() * 16, y + 128 + s * 44];
+        g.globalAlpha = 1;
+        g.fillStyle = C ? '#c9ccc8' : '#dfe6e6'; g.fillRect(x0 - 4, base, 112, 4);
+        g.globalAlpha = C ? 0.78 : 0.7;
+        for (let x = x0; x < x0 + 98;) { const [w, q] = [6 + r() * 16, 10 + r() * 22]; g.fillStyle = pick(r, goods); if (r() > 0.18) g.fillRect(x, base - q, w - 2, q); x += w; }
+      }
       g.globalAlpha = 1;
       if (C) { const gr = g.createLinearGradient(0, y, 0, y + 256); gr.addColorStop(0, 'rgba(180,205,220,.5)'); gr.addColorStop(1, 'rgba(24,34,40,.5)'); g.fillStyle = gr; g.fillRect(0, y, 1024, 256); g.fillStyle = 'rgba(238,238,232,.9)'; for (const x of [150, 420, 800]) g.fillRect(x, y + 120, 54, 76); }
       bars(y, 8, '#8d9496');
@@ -192,7 +206,7 @@ export const FRONT = (i: number, w: number, r: () => number): [number, number, n
 };
 
 /** 小さなタイルの壁。1 = 2m */
-function tiles(k: Kit) {
+export function tiles(k: Kit) {
   return k.m.painted('tiles', 512, 512, (g, pass) => {
     const r = rng(3);
     if (pass === 'light') return;
@@ -285,7 +299,8 @@ export function mansion(k: Kit, x: number, z: number, w: number, d: number, floo
   for (let i = 0; i < floors; i++) {
     const v = i * FH + (i ? 0.12 : 0.05);
     if (i === 0 && !o.home) {
-      shopFloor(k, f.front, w, FH, r, o.shop);
+      if (o.floor) o.floor(f.front, w, FH);
+      else shopFloor(k, f.front, w, FH, r, o.shop);
       continue;
     }
     // 床と手すり
@@ -311,6 +326,14 @@ export function mansion(k: Kit, x: number, z: number, w: number, d: number, floo
       f.back.box(wall, 0, v, w, 1.05, 0.08, tone, 0.44);
     }
     for (const q of [f.left, f.right]) for (const u of [-0.27, 0.12]) if (d > 7) q.quad(open, u * (d - depth), v + 0.95, u < 0 ? 0.6 : 1.3, 1.05, 0.03, OPEN(u < 0 ? 2 : r() < 0.5 ? 0 : 1));
+    if (o.relief) for (const q of [f.left, f.right]) {
+      if (q === (o.street === 1 ? f.right : o.street === 3 ? f.left : null)) {
+        const n = Math.floor((d - depth) / 2.7);
+        for (let j = 0; j < n; j++) if (Math.abs((j + 0.5) / n - 0.23) > 0.08) q.quad(open, ((j + 0.5) / n - 0.5) * (d - depth), v + 0.95, 1.5, 1.1, 0.034, OPEN(r() < 0.6 ? 0 : 1));
+      }
+      if (i) q.quad(k.m.solid, 0, i * FH - 0.03, d - depth, 0.07, 0.012, [0, 0, 1, 1], dim(tone, 0.72));
+      if (d > 11) q.quad(open, 0.36 * (d - depth), v + 0.95, 1.3, 1.05, 0.03, OPEN(r() < 0.5 ? 0 : 1));
+    }
   }
   if (fine) for (const q of [f.left, f.right]) q.box(k.m.metal, (d - depth) / 2 - 0.25, 0, 0.09, H - 0.3, 0.09, 0xa9a9a4, 0, false);
 }

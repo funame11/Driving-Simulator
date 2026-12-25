@@ -8,6 +8,7 @@ import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type Til
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
 import { overSides } from './route-over';
+import { NO_NAMES, parseNames } from './route-signs';
 import { profile, routeLanes } from './route-roads';
 import { buildTile, routeSignals, type Mouth, type Plan, type TileParts } from './route-tile';
 import type { World } from './types';
@@ -37,6 +38,14 @@ const key = (i: number, j: number) => `${i},${j}`;
 export async function buildRoute(m: Materials, src: RouteSource): Promise<World> {
   const ix = await parseIndex(await src.index());
   src.version = ix.v;
+  // 名前は飾りなので、取り寄せられなくても街は作る
+  const names = await src.names().then(parseNames).then((n) => (n.ref.length === ix.edges.length ? n : NO_NAMES)).catch(() => NO_NAMES);
+  const townAt = (edge: number, s: number): [string, string] => {
+    const l = names.et[edge];
+    const [city = '', town = ''] = (l && names.towns[l[Math.max(0, Math.min(l.length - 1, Math.floor((s / ix.edges[edge].len) * l.length)))]])?.split('|') ?? [];
+    return [city, town];
+  };
+  const number = new Map(ix.edges.map((e, i) => [e, i]));
   const root = new Group();
   const size = ix.tile;
   const low = getQuality() === 'low';
@@ -105,6 +114,13 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const plan: Plan = {
     over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
     nearMain: (x, z) => Math.min(200, nearest(x, z, 3).d),
+    toMain: (x, z) => {
+      const { d, hit } = nearest(x, z, 3);
+      if (!hit || d > 200) return { d: 200, x: x + 200, z, edge: 0 };
+      const [e, i] = hit;
+      return { d, x: e.x[i], z: e.z[i], edge: (x - e.x[i]) * e.nx[i] + (z - e.z[i]) * e.nz[i] > 0 ? e.L[i] : e.R[i] };
+    },
+    names, townAt,
     has: (i, j) => exists.has(key(i, j)),
   };
   const poles = routeSignals(plan, signals, root, ix.signals);
@@ -194,6 +210,16 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const world: World = {
     id: 'route', name: '足立〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
     map: routeMap(ix, src),
+    place: (x, z) => {
+      const { d, hit } = nearest(x, z, 1);
+      if (!hit || d > 45) return null;
+      const i = number.get(hit[0])!;
+      const [city, town] = townAt(i, hit[0].s[hit[1]]);
+      const ref = names.ref[i];
+      const no = ref && `${ref[0] === 'n' ? '国道' : city.endsWith('区') ? '都道' : '県道'}${ref.slice(1)}号`;
+      const name = hit[0].name;
+      return { city, town, road: no && name && !name.startsWith('国道') ? `${name}（${no}）` : name || no };
+    },
     ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
     grid: {
       near(x, z, r, out) {

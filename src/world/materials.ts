@@ -86,7 +86,7 @@ export function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingCon
 }
 
 /** 描き直さない絵。GPU へ送ったら、描いた紙を手放してメモリーを空ける */
-function once(t: CanvasTexture) {
+export function once(t: CanvasTexture) {
   t.onUpdate = () => { t.image.width = t.image.height = 0; };
   return t;
 }
@@ -170,6 +170,7 @@ export class Materials {
   readonly asphalt: Lit;
   readonly grass: Lit;
   readonly walk: Lit;
+  private pave: Lit | null = null;
   readonly paint: Lit;
   /** 色を頂点に持たせた、一般的な部品用 */
   readonly solid: Lit;
@@ -525,21 +526,50 @@ export class Materials {
     m.emissiveIntensity = this.night * 0.9;
   }
 
+  /** 四角いコンクリートの板を並べた歩道。1 = 3.2m */
+  get slabs() {
+    if (this.pave) return this.pave;
+    const map = canvasTexture(512, 512, (g) => {
+      const r = rng(41);
+      const n = 8;
+      const s = 512 / n;
+      g.fillStyle = '#7f7d77';
+      g.fillRect(0, 0, 512, 512);
+      for (let j = 0; j < n * 2; j++) for (let i = -1; i < n; i++) {
+        const v = 172 + r() * 26;
+        g.fillStyle = r() < 0.12 ? `rgb(${v - 4},${v - 20},${v - 30})` : `rgb(${v},${v - 2},${v - 7})`;
+        g.fillRect(i * s + (j % 2) * (s / 2) + 1, (j * s) / 2 + 1, s - 2, s / 2 - 2);
+      }
+      for (let i = 0; i < 6000; i++) { g.fillStyle = r() < 0.5 ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.07)'; g.fillRect(r() * 512, r() * 512, 2, 2); }
+    }, true);
+    this.pave = this.own(shade(mat({ map, vertexColors: true, rough: 0.92 }), 'slabs', {
+      uniforms: { wet: this.wet },
+      head: 'uniform float wet;',
+      color: 'diffuseColor.rgb *= (0.8 + 0.3 * vnoise(vWp.xz * 0.23) + 0.08 * vnoise(vWp.xz * 2.1)) * mix(1.0, 0.68, wet);',
+      rough: 'roughnessFactor = mix(roughnessFactor, 0.35, wet);',
+    }));
+    return this.pave;
+  }
+
+  /** 文字の書いてある板の材質 */
+  board(map: Texture) {
+    const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
+    x.emissiveIntensity = 0.12 + this.night * 0.35;
+    x.userData.sign = true;
+    // 裏から見たら、文字のない灰色の板にする
+    x.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <map_fragment>', '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.32, 0.33, 0.34);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (!gl_FrontFacing) totalEmissiveRadiance = vec3(0.0);');
+    };
+    return this.own(x);
+  }
+
   /** 標識や看板の面 */
   sign(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
     let m = this.signs.get(key);
     if (!m) {
-      const map = once(canvasTexture(w, h, (g) => draw(g, w, h)));
-      const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
-      x.emissiveIntensity = 0.12 + this.night * 0.35;
-      x.userData.sign = true;
-      // 裏から見たら、文字のない灰色の板にする
-      x.onBeforeCompile = (sh) => {
-        sh.fragmentShader = sh.fragmentShader
-          .replace('#include <map_fragment>', '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.32, 0.33, 0.34);')
-          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (!gl_FrontFacing) totalEmissiveRadiance = vec3(0.0);');
-      };
-      m = this.own(x);
+      m = this.board(once(canvasTexture(w, h, (g) => draw(g, w, h))));
       this.signs.set(key, m);
     }
     return m;

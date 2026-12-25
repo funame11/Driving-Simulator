@@ -9,7 +9,7 @@ import { buildRoute } from '../src/world/route';
 import { parseIndex, type RouteSource } from '../src/world/route-data';
 
 const read = async (n: string) => new Uint8Array(readFileSync(new URL(`../public/route/${n}`, import.meta.url)));
-export const source: RouteSource = { index: () => read('index.bin'), map: () => read('map.bin'), bin: (i, j) => read(`${i}_${j}.bin`), photo: async () => null, walls: (i, j) => read(`${i}_${j}.wall.bin`), wallPhoto: async () => new Texture() };
+export const source: RouteSource = { index: () => read('index.bin'), names: () => read('names.bin'), map: () => read('map.bin'), bin: (i, j) => read(`${i}_${j}.bin`), photo: async () => null, walls: (i, j) => read(`${i}_${j}.wall.bin`), wallPhoto: async () => new Texture() };
 export const open = async () => ({ ix: await parseIndex(await source.index()), w: await buildRoute(new Materials(), source) });
 
 /** 長い道を part 個に分けた k 番目の区画で、車線の上に物がないか調べる */

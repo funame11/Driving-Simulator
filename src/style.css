@@ -487,7 +487,9 @@ details[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px
 .mini canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mini kbd { position: absolute; right: 6px; top: 6px; background: var(--panel); color: var(--ink); }
 .mini-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 5px 10px; background: rgb(21 24 27 / .88); font-size: 14px; line-height: 1.35; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.mini-foot:empty, .mini-icon { display: none; }
+.mini-foot > * { display: block; overflow: hidden; text-overflow: ellipsis; }
+.mini-foot small { font-size: .86em; opacity: .85; }
+.mini-foot small:empty, .mini-foot span:empty, .mini-foot:not(:has(> :not(:empty))), .mini-icon { display: none; }
 .mini.only-icon { width: auto; height: 48px; padding: 0 12px; border: 0; border-radius: 10px; }
 .only-icon canvas, .only-icon .mini-foot { display: none; }
 .only-icon .mini-icon { display: flex; align-items: center; gap: 8px; height: 48px; font-weight: 700; }
