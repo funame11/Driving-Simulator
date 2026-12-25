@@ -37,7 +37,7 @@ export const PLACES = [
   { id: 'city', name: '市街地' },
   { id: 'ginza', name: '銀座' },
   { id: 'suburb', name: '郊外・高速' },
-  { id: 'route', name: '足立〜野田' },
+  { id: 'route', name: '関東の街' },
 ];
 
 export const LESSONS: Record<string, Lesson[]> = {

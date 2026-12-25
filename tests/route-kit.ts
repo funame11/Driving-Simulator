@@ -80,7 +80,7 @@ export const trafficTest = (list: number[]) =>
 
 /** 出発位置と行き先の、すべての組の道順を調べる。物に当たらないかは、区画を part 個に分けた k 番目だけを見る */
 export const navTest = (k: number, part: number) =>
-  test('足立〜野田のどの道順も、街のデータがある所だけを通り、柱や建物に当たらない', async () => {
+  test('関東の街のどの道順も、街のデータがある所だけを通り、柱や建物に当たらない', async () => {
     const { ix, w } = await open();
     const router = new Router(w.lanes!);
     const tiles = new Set(ix.tiles.map(([i, j]) => `${i},${j}`));

@@ -150,7 +150,7 @@ test('近くに並ぶ同じ名前の信号は、1つの行き先になる', () =
   expect(list.map((p) => [p.name, p.x])).toEqual([['甲', 10], ['甲', 500]]);
 });
 
-test('足立〜野田の地図の下絵は、走れる区画をすべて含み、道が車道と重なる', async () => {
+test('関東の街の地図の下絵は、走れる区画をすべて含み、道が車道と重なる', async () => {
   const w = worlds.route;
   const [ix, sheet] = [await parseIndex(await source.index()), await w.map!.sheet!()];
   const at = new Map(sheet.tiles.map(([i, j], k) => [`${i},${j}`, k]));

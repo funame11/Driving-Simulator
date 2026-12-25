@@ -1,6 +1,6 @@
-# 足立〜野田のデータの作り直し
+# 関東の街のデータの作り直し
 
-`public/route` の中身を、公開されている地図から作る道具です。ゲームを動かすだけなら、いりません。いま入っているのは、綾瀬駅から七光台駅までの全線（約 27 km）と、足立区の国道4号より東側（約 22 km²）です。
+`public/route` の中身を、公開されている地図から作る道具です。ゲームを動かすだけなら、いりません。いま入っているのは、約 22 km² の街と、そこからつながる約 27 km の幹線道路です。
 
 必要なもの：Python 3（`numpy scipy shapely opencv-python-headless mapbox_earcut mapbox_vector_tile DracoPy duckdb`）と、`npm ci` を済ませた Node.js、空き容量 4.5 GB ほど。途中のファイルは、リポジトリの直下の `.route/` に置かれます。
 
