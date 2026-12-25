@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from
 import type { P3 } from './builder';
 import type { Face } from './buildings';
 import { FONT, type Kit } from './kit';
-import { canvasTexture, getQuality, once, type Materials } from './materials';
+import { canvasTexture, getQuality, type Materials } from './materials';
 import { gunzip } from './ginza-data';
 
 /** 場所が分かる手がかり。tools/route/signs.py で作る */
@@ -31,7 +31,7 @@ type Draw = (g: CanvasRenderingContext2D, w: number, h: number) => void;
 interface Item { key: string; w: number; h: number; draw: Draw; x: number; y: number }
 
 /** 看板や標識の絵を、区画ごとに1枚の絵へまとめる。名前は街じゅうで違うので、1つずつ持つとメモリーが足りなくなる */
-export class SignSheet {
+export class TileSigns {
   private items = new Map<string, Item>();
   private quads: { item: Item; pts: P3[] }[] = [];
   /** 1 m あたりの細かさ */
@@ -73,7 +73,7 @@ export class SignSheet {
     }
     const H = Math.min(4096, y + row);
     let g2!: CanvasRenderingContext2D;
-    const map = once(canvasTexture(W, H, (g) => { g2 = g; }));
+    const map = canvasTexture(W, H, (g) => { g2 = g; });
     for (let i = 0; i < list.length; i++) {
       const q = list[i];
       g2.save();
@@ -209,7 +209,7 @@ const tallBoard = (q: Tenant): Draw => (g, w, h) => {
 };
 
 /** 1階の上の横長の看板。店が並ぶときは、間口を分ける */
-export function fascia(k: Kit, sheet: SignSheet, f: Face, list: Tenant[], w: number, v: number, h: number, out = 0.3) {
+export function fascia(k: Kit, sheet: TileSigns, f: Face, list: Tenant[], w: number, v: number, h: number, out = 0.3) {
   const n = Math.max(1, Math.min(list.length, Math.floor(w / 3)));
   const cell = w / n;
   for (let i = 0; i < n; i++) {
@@ -223,7 +223,7 @@ export function fascia(k: Kit, sheet: SignSheet, f: Face, list: Tenant[], w: num
 }
 
 /** 道へ突き出した縦の看板。走っている車から、両方の向きで読める */
-export function blade(k: Kit, sheet: SignSheet, f: Face, list: Tenant[], u: number, v: number, top: number) {
+export function blade(k: Kit, sheet: TileSigns, f: Face, list: Tenant[], u: number, v: number, top: number) {
   let y = v;
   for (const q of list) {
     const n = Math.min(7, [...q.name].length);
@@ -241,7 +241,7 @@ export function blade(k: Kit, sheet: SignSheet, f: Face, list: Tenant[], u: numb
 }
 
 /** 広い駐車場のある店の、背の高い看板 */
-export function tower(sheet: SignSheet, q: Tenant, x: number, y: number, z: number, rot: number, w: number, h: number) {
+export function tower(sheet: TileSigns, q: Tenant, x: number, y: number, z: number, rot: number, w: number, h: number) {
   for (const e of [-1, 1]) {
     const a = rot + (e * Math.PI) / 2;
     sheet.face(`b:${q.name}:${q.kind}`, x + Math.sin(a) * 0.17, y, z + Math.cos(a) * 0.17, a, w, h, 112, board(q));

@@ -1,7 +1,7 @@
 import { Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry, type Material } from 'three';
 import { Fleet, underMaterial } from '../car/fleet';
 import { CARS } from '../physics/specs';
-import { Builder } from './builder';
+import { Builder, still } from './builder';
 import { Kit } from './kit';
 import { getQuality, rng, type Materials } from './materials';
 
@@ -63,7 +63,7 @@ class Batch {
 
 /** 木・草むら・停めた車。目の近くは細かく、遠くは粗い形で、全部をまとめて描く */
 export class Field {
-  readonly root = new Group();
+  readonly root = still(new Group());
   private near: Batch[] = [];
   private mid: Batch[] = [];
   private far: Batch[] = [];
@@ -113,14 +113,14 @@ export class Field {
     this.c.setRGB(0.75 + t.tint * 0.3, 0.8 + t.tint * 0.3, 0.7 + t.tint * 0.25);
   }
 
-  update(eye: Vector3, trees: Iterable<Tree[]>, cars: Iterable<Parked[]>) {
+  update(eye: Vector3, trees: () => Iterable<Tree[]>, cars: () => Iterable<Parked[]>) {
     const moved = this.at.distanceToSquared(eye);
     if (this.dirty || moved > 64) {
       this.at.copy(eye);
       const q = getQuality();
       const [n2, m2, f2] = q === 'high' ? [60 ** 2, 170 ** 2, 640 ** 2] : q === 'mid' ? [42 ** 2, 120 ** 2, 560 ** 2] : [24 ** 2, 70 ** 2, 400 ** 2];
       const sets: Tree[][] = Array.from({ length: KINDS * 3 }, () => []);
-      for (const list of trees) for (const t of list) {
+      for (const list of trees()) for (const t of list) {
         const d = (t.x - eye.x) ** 2 + (t.z - eye.z) ** 2;
         if (d > f2 || (t.size < 0.85 && d > f2 * 0.3)) continue;
         sets[(d < n2 ? 0 : d < m2 ? KINDS : KINDS * 2) + t.kind + (t.size > 1.15 ? 3 : 0)].push(t);
@@ -138,7 +138,7 @@ export class Field {
     if (this.dirty || this.carsAt.distanceToSquared(eye) > 9) {
       this.carsAt.copy(eye);
       const near: [number, Parked][] = [];
-      for (const list of cars) for (const c of list) {
+      for (const list of cars()) for (const c of list) {
         const d = (c.M.elements[12] - eye.x) ** 2 + (c.M.elements[14] - eye.z) ** 2;
         if (d < 330 ** 2) near.push([d, c]);
       }

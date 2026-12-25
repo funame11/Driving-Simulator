@@ -3,7 +3,7 @@ import { acUnit, dim, FRONT, OPEN, openings, pick, shopfronts, type Face } from 
 import type { Kit } from './kit';
 import { getQuality } from './materials';
 import type { TileData, XZ } from './route-data';
-import { blade, fascia, hex, paintFace, tint, tower, type SignSheet, type Tenant } from './route-signs';
+import { blade, fascia, hex, paintFace, tint, tower, type TileSigns, type Tenant } from './route-signs';
 
 /** 看板を1階に出す店。ほかの施設は、入口と、壁の上の名前にする */
 const DINE = new Set([4, 6, 7]);
@@ -14,7 +14,7 @@ const HALL = new Set([20, 21, 22, 25, 30]);
 const TOWER = new Set([1, 2, 3, 4, 5, 12, 13, 14, 19]);
 
 /** 大通りに向いた1階。店が入っていれば店先と看板を、なければシャッターや事務所の入口を作る */
-export function frontage(k: Kit, sheet: SignSheet, f: Face, w: number, h: number, top: number, list: Tenant[], r: () => number, out = 0, blades = true) {
+export function frontage(k: Kit, sheet: TileSigns, f: Face, w: number, h: number, top: number, list: Tenant[], r: () => number, out = 0, blades = true) {
   const W = w - 0.5;
   if (W < 2.2) return;
   const n = Math.max(1, Math.round(W / 4.6));
@@ -56,7 +56,7 @@ export function frontage(k: Kit, sheet: SignSheet, f: Face, w: number, h: number
 }
 
 /** 壁の上のほうに出す、建物の名前 */
-export function crown(sheet: SignSheet, f: Face, w: number, H: number, q: Tenant) {
+export function crown(sheet: TileSigns, f: Face, w: number, H: number, q: Tenant) {
   const h = Math.max(0.55, Math.min(1.5, H * 0.11));
   const len = Math.min(w * 0.86, [...q.name].length * h * 1.05 + h * 0.5);
   const [bg, fg] = tint(q);
@@ -97,7 +97,7 @@ export function towerSpot(list: Tenant[], x: number, z: number, road: { x: numbe
   return { q, x: road.x + ux * (road.edge + 1.3) + uz * 4, z: road.z + uz * (road.edge + 1.3) - ux * 4, rot: Math.atan2(-ux, -uz) };
 }
 
-export function placeTower(k: Kit, sheet: SignSheet, o: Tower, t: TileData, colliders: Collider[], used: XZ[]) {
+export function placeTower(k: Kit, sheet: TileSigns, o: Tower, t: TileData, colliders: Collider[], used: XZ[]) {
   const [x, z] = [o.x, o.z];
   if (x < t.x0 || z < t.z0 || x >= t.x0 + t.size || z >= t.z0 + t.size || t.kindAt(x, z) === 1 || t.walk(x, z) > -0.4) return;
   if (used.some(([a, b]) => Math.hypot(a - x, b - z) < 14)) return;

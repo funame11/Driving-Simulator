@@ -1,4 +1,4 @@
-import type { Group, Vector3 } from 'three';
+import type { Frustum, Group, Vector3 } from 'three';
 import type { TownMap } from '../nav/town';
 import type { Collider, ColliderGrid, Ground } from '../physics/ground';
 import type { LaneNet } from '../traffic/lanes';
@@ -58,6 +58,8 @@ export interface World {
   onLamps?: () => void;
   /** 他の車を、プレイヤーからこの距離の中だけに走らせる [m] */
   roam?: number;
+  /** 描く前に、見えない区画をまとめて外す。near [m] より近い区画は、影を落とすことがあるので残す */
+  cull?: (view: Frustum, near: number) => void;
   /** 片付けるとき */
   dispose?: () => void;
   /** 毎回の更新が必要なもの */

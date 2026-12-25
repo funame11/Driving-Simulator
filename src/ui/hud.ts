@@ -187,6 +187,12 @@ export class Hud {
 
   /** 次に曲がるところの案内 */
   setNav(g: Guidance | null, touch: boolean) {
+    // タッチ操作では、前をふさがないよう、上の札とは別の所に置く
+    const home = touch ? this.root : this.top;
+    if (this.navi.root.parentElement !== home) {
+      if (touch) home.append(this.navi.root);
+      else this.guide.after(this.navi.root);
+    }
     this.navi.set(g, touch);
     for (const [k, side] of [['blinkL', -1], ['blinkR', 1]] as const) this.tool[k]!.classList.toggle('want', !!g && g.blink === side);
   }
@@ -219,8 +225,9 @@ export class Hud {
       if (p) Object.assign(e.style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` });
     }
     this.root.classList.toggle('nomirror', this.frames.left.hidden === true);
+    const { left } = this.frames;
+    this.root.classList.toggle('slim', left.hidden !== true && left.offsetHeight > left.offsetWidth);
     this.guideKey = '';
-    this.mini.measure();
   }
 
   update(dt: number, s: Session, limit: number | null) {
@@ -289,21 +296,23 @@ class NaviCard {
     const { move } = g;
     const far = move.turn !== 'goal' && g.d > 950;
     const arrow = far || (move.turn === 'goal' && g.d > 200) || g.lost ? 'on' : move.turn;
-    text(this.dist, g.lost ? '道に戻ると案内します' : g.d < 15 && move.turn !== 'goal' ? 'ここを' : distance(g.d));
-    const where = g.lost ? `${g.place.name}まで、まっすぐ測って ${distance(g.d)}`
+    text(this.dist, g.lost ? (touch ? '道に戻る' : '道に戻ると案内します') : g.d < 15 && move.turn !== 'goal' ? 'ここを' : distance(g.d));
+    const at = move.at || move.to;
+    const where = touch ? (g.lost ? `${g.place.name}まで ${distance(g.d)}` : move.turn === 'goal' ? `目的地 ${g.place.name}` : `${turnWord(move.turn)} ${at}`)
+      : g.lost ? `${g.place.name}まで、まっすぐ測って ${distance(g.d)}`
       : move.turn === 'goal' ? `先が目的地（${g.place.name}）`
         : `${g.d < 15 ? '' : '先を'}${turnWord(move.turn)}${move.at ? `（${move.at}）` : move.to ? `（${move.to}へ）` : ''}`;
     text(this.what, where);
     this.root.classList.toggle('lost', g.lost);
     const side = sideOf(move.turn);
-    const key = `${arrow}${g.lane}${g.blink}${g.then}${touch}`;
+    const key = `${arrow}${g.lane}${g.blink}${g.d < 300 ? g.then : ''}${touch}`;
     if (key === this.drawn) return;
     this.drawn = key;
     this.icon.replaceChildren(svg(ARROW[arrow]));
     const word = side < 0 ? '左' : '右';
-    this.note.replaceChildren(...(g.blink ? [h('span', { class: 'do' }, `${word}のウインカーを出す`, touch ? null : h('kbd', {}, side < 0 ? 'Q' : 'E'))]
-      : g.lane ? [h('span', { class: 'do' }, `${g.lane < 0 ? '左' : '右'}の車線へ移る`)]
-        : g.then ? [h('span', {}, `そのあと、すぐに${turnWord(g.then)}`)] : []));
+    this.note.replaceChildren(...(g.blink ? [h('span', { class: 'do' }, touch ? `${word}ウインカー` : `${word}のウインカーを出す`, touch ? null : h('kbd', {}, side < 0 ? 'Q' : 'E'))]
+      : g.lane ? [h('span', { class: 'do' }, `${g.lane < 0 ? '左' : '右'}の車線へ${touch ? '' : '移る'}`)]
+        : g.then && g.d < 300 ? [h('span', {}, `${touch ? '' : 'そのあと、'}すぐに${turnWord(g.then)}`)] : []));
   }
 }
 
@@ -329,13 +338,13 @@ export class MiniMap {
   show(on: boolean, small: boolean) {
     this.root.hidden = !on;
     this.root.classList.toggle('only-icon', small);
-    this.measure();
   }
 
-  measure() {
+  /** 描く直前に、見えている大きさへ合わせる。隠れているあいだに変わっても、次に描くときに直る */
+  private measure() {
     const [w, hh] = [this.canvas.clientWidth, this.canvas.clientHeight];
     const r = Math.min(2, devicePixelRatio || 1);
-    if (this.size[0] === w && this.size[1] === hh && this.size[2] === r) return;
+    if (!w || !hh || (this.size[0] === w && this.size[1] === hh && this.size[2] === r)) return;
     this.size = [w, hh, r];
     this.canvas.width = Math.round(w * r);
     this.canvas.height = Math.round(hh * r);
@@ -347,6 +356,7 @@ export class MiniMap {
   }
 
   draw(m: Marks, kmh: number, g: Guidance | null, road: string, dark: boolean, town = '') {
+    this.measure();
     const want = g && !g.lost && g.d < 130 ? 1.25 : 1.1 - Math.min(0.65, Math.abs(kmh) / 90);
     this.k += (want - this.k) * 0.12;
     text(this.town, town);

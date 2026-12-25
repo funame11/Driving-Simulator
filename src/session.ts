@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, MathUtils, Mesh, MeshBasicMaterial, OrthographicCamera, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Scene, SRGBColorSpace, Vector3, WebGLRenderer, type Object3D } from 'three';
+import { ACESFilmicToneMapping, Frustum, HalfFloatType, MathUtils, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Scene, SRGBColorSpace, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D } from 'three';
 import { LAYER } from './car/layers';
 import { Mirrors, type ViewKey } from './car/mirrors';
 import { PlayerCar } from './car/player';
@@ -9,6 +9,7 @@ import { Vehicle } from './physics/vehicle';
 import type { Settings } from './settings';
 import { TrafficSim } from './traffic/sim';
 import { TrafficView } from './traffic/view';
+import { still } from './world/builder';
 import { buildCity } from './world/city';
 import { Environment } from './world/env';
 import { buildGinza } from './world/ginza';
@@ -50,7 +51,7 @@ export interface Drive {
 /** 場所・車・交通・カメラ・描画をまとめて動かす */
 export class Session {
   readonly renderer: WebGLRenderer;
-  readonly scene = new Scene();
+  readonly scene = still(new Scene());
   readonly camera = new PerspectiveCamera(58, 1, 0.1, 500);
   readonly env: Environment;
   world!: World;
@@ -80,6 +81,8 @@ export class Session {
   private grid!: Pick<ColliderGrid, 'near'>;
   /** まわりの街を取り寄せているので、車を止めて待っている */
   waiting = false;
+  /** 動きが重いとき、ミラーを1コマに1枚ずつ描く */
+  eased = false;
   private near: Collider[] = [];
   private quality: Quality = 'mid';
   private look = { yaw: 0, pitch: 0, lean: 0 };
@@ -99,11 +102,15 @@ export class Session {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = ACESFilmicToneMapping;
+    // シェーダーの誤りを調べると、作り終わるまで待たされる。開発のときだけ調べる
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.env = new Environment(this.scene, this.renderer);
     this.camera.rotation.order = 'YXZ';
+    // 物の位置は、render の始めに1回だけ計算する（ミラーを描くたびには計算し直さない）
+    this.scene.matrixWorldAutoUpdate = false;
     const mk = (flip: boolean) => {
       const g = new PlaneGeometry(1, 1).translate(0.5, 0.5, 0);
       const uv = g.getAttribute('uv');
@@ -156,6 +163,56 @@ export class Session {
     await this.prepare(s, keep);
     this.loadMood(s);
     this.loadCar(s, keep);
+    await this.warm();
+  }
+
+  /** 描き始める前に、画面用とミラー用のシェーダーをまとめて用意する。1つずつ待たずにすむので、早く終わる */
+  private async warm() {
+    const r = this.renderer;
+    r.compile(this.scene, this.camera);
+    if (this.quality !== 'low') {
+      r.setRenderTarget(this.mirrors.target.room);
+      r.compile(this.scene, this.camera);
+      r.setRenderTarget(null);
+    }
+    const until = performance.now() + 8000;
+    const busy = () => r.info.programs?.some((p) => !(p as unknown as { isReady(): boolean }).isReady());
+    while (busy() && performance.now() < until) await new Promise((ok) => setTimeout(ok, 8));
+    this.prime();
+  }
+
+  /**
+   * 運転席からの景色を小さく1回描いて、形や絵を GPU へ送っておく。
+   * 運転を始めたときや、初めて見る向きを向いたときに、送り終わるまで止まるのを防ぐ
+   */
+  private prime() {
+    const { mode, renderer: r, camera: cam } = this;
+    const at = new WebGLRenderTarget(64, 36, { type: HalfFloatType, samples: this.mirrors.target.room.samples });
+    this.mode = 'cockpit';
+    this.vehicle.origin(this.at);
+    this.moveCamera(0, 'none');
+    cam.layers.enable(LAYER.exterior);
+    cam.getWorldPosition(this.eye);
+    this.world.detail?.(this.eye);
+    this.env.update(this.at, this.eye, this.vel, this.time);
+    this.scene.updateMatrixWorld();
+    // 向いていない所の形も送る。メモリーの少ない端末では、見えた所から順に送る
+    const all: Mesh[] = [];
+    if (!HAND) this.scene.traverse((o) => { if (o.frustumCulled && (o as Mesh).isMesh) all.push(o as Mesh); });
+    // 送るだけなので、描くのは三角形1つずつにする
+    const range = new Map(all.map((o) => [o.geometry, { ...o.geometry.drawRange }]));
+    for (const o of all) {
+      o.frustumCulled = false;
+      if (o.geometry.drawRange.count > 3) o.geometry.setDrawRange(0, 3);
+    }
+    r.setRenderTarget(at);
+    r.render(this.scene, cam);
+    r.setRenderTarget(null);
+    for (const o of all) o.frustumCulled = true;
+    for (const [g, d] of range) g.setDrawRange(d.start, d.count);
+    at.dispose();
+    this.mode = mode;
+    this.moveCamera(0, 'none');
   }
 
   /** 走りながら読み込む場所で、出発位置（keep なら今の位置）のまわりがそろうのを待つ */
@@ -393,8 +450,7 @@ export class Session {
     if (ox || oy) cam.setViewOffset(this.size.w, this.size.h, ox * this.size.w, oy * this.size.h, this.size.w, this.size.h);
     else if (cam.view) cam.clearViewOffset();
     cam.updateProjectionMatrix();
-    this.scene.updateMatrixWorld();
-    if (!cam.parent) cam.updateMatrixWorld();
+    cam.updateWorldMatrix(true, false);
   }
   fov = 58;
   /** メニューで隠れない側に車を寄せる量（画面に対する割合） */
@@ -402,8 +458,17 @@ export class Session {
   /** 画面の下が操作ボタンで隠れるぶん、景色を上に寄せる量 */
   raise = 0;
 
+  /** 見えない区画を、描く前にまとめて外す */
+  private cull(cam: PerspectiveCamera, near: number) {
+    if (!this.world.cull) return;
+    this.world.cull(this.view.setFromProjectionMatrix(this.viewM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)), near);
+  }
+  private view = new Frustum();
+  private viewM = new Matrix4();
+
   render() {
     const r = this.renderer;
+    this.scene.updateMatrixWorld();
     const inside = this.mode === 'cockpit';
     const use: Record<ViewKey, boolean> = { left: inside, right: inside, room: inside, back: inside && this.vehicle.power.gear === 'R' && this.vehicle.power.engine !== 'off' };
     for (const p of this.panels) use[p.key] = true;
@@ -415,7 +480,8 @@ export class Session {
       if (y > -0.1 && !shown.has('right')) use.right = Math.abs(y) < 0.6 && this.camera.aspect > 1.5;
       if (y < -0.7 || y > 1.7) use.room = false;
     }
-    this.mirrors.render(r, this.scene, use, [this.env.sun.target]);
+    this.mirrors.render(r, this.scene, use, [this.env.sun.target], this.eased, (cam) => this.cull(cam, 0));
+    this.cull(this.camera, 150);
     r.render(this.scene, this.camera);
     for (const k of ['left', 'right', 'room', 'back'] as const) this.overlayMesh[k].visible = false;
     if (this.panels.length) {

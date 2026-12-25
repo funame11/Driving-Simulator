@@ -5,7 +5,7 @@ import type { Kit } from './kit';
 import { getQuality, rng } from './materials';
 import type { TileData, XZ } from './route-data';
 import { crown, frontage, placeTower, relief, sideColor, towerSpot, type Tower } from './route-front';
-import { blade, type SignSheet, type Tenant } from './route-signs';
+import { blade, type TileSigns, type Tenant } from './route-signs';
 import { nearKit } from './route-walls';
 
 const [HOUSE, SHED, CANOPY, FLAT, SHOP, WORKS, SCHOOL, STATION, BLOCK, STORE] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -22,7 +22,7 @@ const COLORS: Record<string, [string, string]> = {
 const PLAIN: [string, string, string][] = [['', '#e9e9e4', '#444']];
 
 /** 区画の建物。形と向きと屋根の色は地図と航空写真から、壁や窓は推定 */
-export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toMain: ToMain, ground: Map<number, number>, sheet: SignSheet, places: (string | number)[][], skip: Set<number>, fronts: XZ[]) {
+export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toMain: ToMain, ground: Map<number, number>, sheet: TileSigns, places: (string | number)[][], skip: Set<number>, fronts: XZ[]) {
   // 名前の分かっている施設と、それが向いている面
   const live = new Map(places.map(([n, f, ...v]) => [n as number, { face: f as number, list: Array.from({ length: v.length / 2 }, (_, i): Tenant => ({ name: v[i * 2] as string, kind: v[i * 2 + 1] as number })) }]));
   const towers: Tower[] = [];
@@ -138,13 +138,13 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
   }
 }
 
-interface Dress { sheet: SignSheet; list: Tenant[]; street: number }
+interface Dress { sheet: TileSigns; list: Tenant[]; street: number }
 type Faces = ReturnType<typeof faces>;
 /** 0 正面 1 右 2 裏 3 左 */
 const sideOf = (f: Faces, i: number) => [f.front, f.right, f.back, f.left][((i % 4) + 4) % 4];
 
 /** ベランダのある面では、縦の看板だけをベランダの外へ出す */
-function frontBlade(k: Kit, sheet: SignSheet, f: Faces['front'], w: number, top: number, list: Tenant[]) {
+function frontBlade(k: Kit, sheet: TileSigns, f: Faces['front'], w: number, top: number, list: Tenant[]) {
   blade(k, sheet, f, list.slice(0, 2), w / 2 - 0.3, 3.4, Math.min(top, 14));
 }
 

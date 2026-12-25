@@ -2,11 +2,12 @@ import './style.css';
 import { loadAssets } from './assets';
 import { Sound } from './audio';
 import { Controls, type Action } from './input/controls';
+import { blockZoom } from './input/zoom';
 import type { Gear } from './physics/powertrain';
 import { LESSONS, lessonAt } from './lessons';
 import { Navigator } from './nav/navigator';
 import { onRoad } from './nav/town';
-import { AutoQuality, guessQuality } from './quality';
+import { AutoQuality, guessQuality, learn, lower, recall } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
 import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
@@ -33,7 +34,7 @@ function begin() {
   const sound = new Sound();
   const session = new Session(canvas);
   const guess = guessQuality(session.renderer.getContext());
-  let quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
+  let quality = new AutoQuality(s.quality === 'auto' ? recall(s.place, guess) : s.quality, s.quality === 'auto');
 
   let running = false; // 運転中
   let stage: 'start' | 'drive' | 'pause' | 'result' | 'map' = 'start';
@@ -77,7 +78,7 @@ function begin() {
   });
   if (escaped) menu.notice(escaped);
   const loading = h('div', { class: 'loading first', role: 'status' }, '読み込んでいます');
-  ui.append(hud.root, pad.root, menu.root, paused.root, result.root, atlas.root, loading);
+  ui.replaceChildren(hud.root, pad.root, menu.root, paused.root, result.root, atlas.root, loading);
   document.body.dataset.off = '';
 
   // ---- 読み込み ----
@@ -230,8 +231,15 @@ function begin() {
 
   function change(kind: Change) {
     saveSettings(s);
-    if (kind === 'place') void busy(async () => { await world(); cold(); });
+    if (kind === 'place') {
+      if (s.quality === 'auto') {
+        quality = new AutoQuality(recall(s.place, guess), true);
+        session.setQuality(quality.level);
+      }
+      void busy(async () => { await world(); cold(); });
+    }
     else if (kind === 'quality') {
+      learn(s.place, null);
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
       void busy(() => { session.setQuality(quality.level); return world(true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
@@ -461,6 +469,7 @@ function begin() {
   const drop = (e: PointerEvent) => { if (drag?.id === e.pointerId) drag = null; };
   canvas.addEventListener('pointerup', drop);
   canvas.addEventListener('pointercancel', drop);
+  blockZoom(() => running);
   ui.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') controls.device = 'touch'; }, true);
@@ -487,6 +496,7 @@ function begin() {
     touch = controls.device === 'touch';
     document.body.dataset.device = controls.device;
     session.resize(W, H, quality.ratio);
+    session.eased = quality.eased;
     const tall = H > W;
     session.menuShift = clear(W, H);
     if (stage === 'result' && session.focus) {
@@ -503,7 +513,7 @@ function begin() {
     if (live && view === 'cockpit' && mirrorsOn) {
       const truck = session.vehicle.spec.body.style === 'truck';
       const m = touch ? 8 : 12;
-      let w = touch ? (tall ? W * 0.31 : Math.min(170, W * 0.19)) : Math.max(150, Math.min(290, W * 0.19));
+      let w = touch ? (tall ? W * 0.31 : Math.min(170, W * 0.19, H * 0.36)) : Math.max(150, Math.min(290, W * 0.19));
       let hh = (w * 172) / 256;
       if (truck) {
         hh = Math.min(H * 0.36, w * 1.25);
@@ -514,9 +524,9 @@ function begin() {
     }
     let bk = 0;
     if (live && session.vehicle.power.gear === 'R' && session.vehicle.power.engine !== 'off' && (touch || view !== 'cockpit' || W < 1000 || H < 600)) {
-      const w = touch ? (tall ? W * 0.62 : Math.min(260, W * 0.31)) : Math.min(380, W * 0.3);
+      const w = touch ? (tall ? W * 0.62 : Math.min(260, W * 0.31, H * 0.6)) : Math.min(380, W * 0.3);
       const hh = (w * 187) / 320;
-      const y = st + (touch ? (tall ? Math.max(bottom + 66, 74) : 60) : 12);
+      const y = st + (touch ? (tall ? Math.max(bottom + 10, 104) : 60) : 12);
       panels.push({ key: 'back', x: (W - w) / 2, y, w, h: hh });
       bk = y + hh + 8 - st;
     }
@@ -623,6 +633,8 @@ function begin() {
 
   // ---- 毎コマの処理 ----
   let last = 0;
+  /** 何も描かずに、画面が書きかわる間隔を測っているところ */
+  let beat: number[] | null = null;
   const began = { day: 10 * 60 + 8, evening: 17 * 60 + 32, night: 20 * 60 + 45 };
   let stepT = 0;
   function frame(now: number) {
@@ -635,9 +647,19 @@ function begin() {
     }
     const raw = last ? (now - last) / 1000 : 1 / 60;
     last = now;
-    const change = quality.sample(raw);
-    if (change === 'ratio') layout();
+    if (beat) {
+      beat.push(raw * 1000);
+      if (beat.length < 9) return;
+      quality.setBeat(beat.sort((a, b) => a - b)[4]);
+      beat = null;
+      layout();
+    }
+    const change = quality.sample(raw, running);
+    if (change === 'probe') beat = [];
+    else if (change === 'later') learn(s.place, lower(quality.level));
+    else if (change === 'ratio') layout();
     else if (change === 'level') {
+      learn(s.place, quality.level);
       session.setQuality(quality.level);
       void busy(() => world(true));
       return;

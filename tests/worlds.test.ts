@@ -7,12 +7,13 @@ import { TrafficSim } from '../src/traffic/sim';
 import { Materials } from '../src/world/materials';
 import { buildCity } from '../src/world/city';
 import { buildGinza } from '../src/world/ginza';
-import { ginzaBytes, parseGinza } from '../src/world/ginza-data';
+import { parseGinza } from '../src/world/ginza-data';
 import { buildParking } from '../src/world/parking';
 import { buildSchool } from '../src/world/school';
 import { buildSuburb } from '../src/world/suburb';
+import { ginzaBytes } from './ginza-kit';
 
-const ginza = await parseGinza(ginzaBytes());
+const ginza = await parseGinza(ginzaBytes);
 const worlds = [buildSchool, buildParking, buildCity, buildSuburb, (m: Materials) => buildGinza(m, ginza)].map((f) => f(new Materials()));
 
 describe.each(worlds.map((w) => [w.name, w] as const))('%s', (_n, w) => {

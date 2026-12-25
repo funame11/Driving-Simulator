@@ -3,7 +3,7 @@ import { box, circle, GRASS, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { buildNetwork, type NetEdge, type NetNode } from '../traffic/network';
 import { SignalSystem } from '../traffic/signals';
-import { Builder, type P3 } from './builder';
+import { Builder, still, type P3 } from './builder';
 import { schoolHouse } from './buildings';
 import { building, Kit, WHITE, YELLOW } from './kit';
 import { rng, type Materials } from './materials';
@@ -16,7 +16,7 @@ const CURB = 0.11;
 
 /** 教習所：外周、信号のある交差点、S字、クランク、坂道、踏切、縦列駐車、方向変換 */
 export function buildSchool(m: Materials): World {
-  const root = new Group();
+  const root = still(new Group());
   const b = new Builder();
   const colliders: Collider[] = [];
   const lamps: [number, number, number][] = [];

@@ -2,6 +2,9 @@ import { smooth } from './types';
 
 type Pt = [number, number];
 
+/** Math.hypot は遅いので、何十万回も使うところではこちらを使う */
+const length = (x: number, z: number) => Math.sqrt(x * x + z * z);
+
 /** 折れ線を円弧つきで描くための、向きと距離による道筋 */
 export function turtle(x: number, z: number, headingDeg: number) {
   const pts: Pt[] = [[x, z]];
@@ -47,7 +50,8 @@ export function roundRect(hx: number, hz: number, r: number, cx = 0, cz = 0): Pt
 
 /** 道路の形を「道路の端からの距離」で表す。負なら道路の中、正なら外側（島や歩道） */
 export class Region {
-  private strokes: { pts: Pt[]; hw: number; box: [number, number, number, number] }[] = [];
+  /** seg は線分ごとの [始点 x, z, 向き x, z, 長さの2乗の逆数] */
+  private strokes: { seg: Float64Array; hw: number; box: [number, number, number, number] }[] = [];
   private boxes: [number, number, number, number][] = [];
   private islands: [number, number, number, number, number][] = [];
   private fillets: { x: number; z: number; hx: number; hz: number; r: number; q: number[] }[] = [];
@@ -60,7 +64,13 @@ export class Region {
   stroke(pts: Pt[], halfWidth: number) {
     const xs = pts.map((p) => p[0]);
     const zs = pts.map((p) => p[1]);
-    this.strokes.push({ pts, hw: halfWidth, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] });
+    const seg = new Float64Array(Math.max(0, pts.length - 1) * 5);
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1];
+      const [vx, vz] = [pts[i][0] - ax, pts[i][1] - az];
+      seg.set([ax, az, vx, vz, 1 / (vx * vx + vz * vz || 1)], (i - 1) * 5);
+    }
+    this.strokes.push({ seg, hw: halfWidth, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] });
     return this;
   }
 
@@ -86,22 +96,27 @@ export class Region {
     for (const [a, b, c, e] of this.boxes) {
       const qx = Math.abs(x - (a + c) / 2) - (c - a) / 2;
       const qz = Math.abs(z - (b + e) / 2) - (e - b) / 2;
-      d = Math.min(d, Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0));
+      d = Math.min(d, length(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0));
     }
     for (const s of this.strokes) {
       const [a, b, c, e] = s.box;
       const bx = Math.max(a - x, 0, x - c);
       const bz = Math.max(b - z, 0, z - e);
-      if (Math.hypot(bx, bz) - s.hw > d) continue;
-      let m = 1e9;
-      for (let i = 1; i < s.pts.length; i++) {
-        const [ax, az] = s.pts[i - 1];
-        const vx = s.pts[i][0] - ax;
-        const vz = s.pts[i][1] - az;
-        const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz || 1)));
-        const dx = x - ax - vx * t;
-        const dz = z - az - vz * t;
-        m = Math.min(m, dx * dx + dz * dz);
+      const reach = d + s.hw;
+      if (reach < 0 || bx * bx + bz * bz > reach * reach) continue;
+      let m = 1e18;
+      const g = s.seg;
+      for (let i = 0; i < g.length; i += 5) {
+        const px = x - g[i];
+        const pz = z - g[i + 1];
+        const vx = g[i + 2];
+        const vz = g[i + 3];
+        let t = (px * vx + pz * vz) * g[i + 4];
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const dx = px - vx * t;
+        const dz = pz - vz * t;
+        const q = dx * dx + dz * dz;
+        if (q < m) m = q;
       }
       d = Math.min(d, Math.sqrt(m) - s.hw);
     }
@@ -113,12 +128,12 @@ export class Region {
         if (!f.q.includes(q)) continue;
         const u = Math.abs(lx) - f.hx;
         const v = Math.abs(lz) - f.hz;
-        if (u >= 0 && v >= 0 && u <= f.r && v <= f.r) d = Math.min(d, f.r - Math.hypot(f.r - u, f.r - v));
+        if (u >= 0 && v >= 0 && u <= f.r && v <= f.r) d = Math.min(d, f.r - length(f.r - u, f.r - v));
       }
     for (const [a, b, c, e, r] of this.islands) {
       const qx = Math.abs(x - (a + c) / 2) - (c - a) / 2 + r;
       const qz = Math.abs(z - (b + e) / 2) - (e - b) / 2 + r;
-      d = Math.max(d, r - Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) - Math.min(Math.max(qx, qz), 0));
+      d = Math.max(d, r - length(Math.max(qx, 0), Math.max(qz, 0)) - Math.min(Math.max(qx, qz), 0));
     }
     return d;
   }
@@ -167,9 +182,12 @@ export class Region {
       };
       for (let i = 0; i < nx - 1; i++) {
         const k = j * nx + i;
-        const v = [data[k + nx] - level, data[k + nx + 1] - level, data[k + 1] - level, data[k] - level];
+        const v0 = data[k + nx] - level;
+        const v1 = data[k + nx + 1] - level;
+        const v2 = data[k + 1] - level;
+        const v3 = data[k] - level;
         const x = this.x0 + i * cell;
-        if (v[0] > 0 && v[1] > 0 && v[2] > 0 && v[3] > 0) {
+        if (v0 > 0 && v1 > 0 && v2 > 0 && v3 > 0) {
           if (fine?.(x, z)) {
             flush(i);
             face([[x, z + cell], [x + cell, z + cell], [x + cell, z], [x, z]]);
@@ -178,7 +196,8 @@ export class Region {
           continue;
         }
         flush(i);
-        if (v[0] <= 0 && v[1] <= 0 && v[2] <= 0 && v[3] <= 0) continue;
+        if (v0 <= 0 && v1 <= 0 && v2 <= 0 && v3 <= 0) continue;
+        const v = [v0, v1, v2, v3];
         const c: Pt[] = [[x, z + cell], [x + cell, z + cell], [x + cell, z], [x, z]];
         const out: Pt[] = [];
         const cut: Pt[] = [];

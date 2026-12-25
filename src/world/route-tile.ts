@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three';
 import { box, circle, type Collider } from '../physics/ground';
 import { CARS } from '../physics/specs';
-import { Builder, linear, type P3 } from './builder';
+import { Builder, linear, still, type P3 } from './builder';
 import { Kit, WHITE, YELLOW } from './kit';
 import { getQuality, rng, type Materials } from './materials';
 import { CAR_COLORS } from './props';
@@ -10,7 +10,7 @@ import { photoWalls } from './route-walls';
 import { along, CURB, type At, type Over, type RouteEdge, type RouteIndex, type TileData, type XZ } from './route-data';
 import type { Parked, Tree } from './route-field';
 import { buildOver, type overSides } from './route-over';
-import { crossFace, guideFace, paintFace, routeFace, SignSheet, type RouteNames } from './route-signs';
+import { crossFace, guideFace, paintFace, routeFace, TileSigns, type RouteNames } from './route-signs';
 import { SHORT, profile, storage, widen, type Approach } from './route-roads';
 import { signalPole } from './roadside';
 import type { SignalSystem } from '../traffic/signals';
@@ -106,7 +106,7 @@ function place(o: Mesh, t: TileData) {
 export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   const { m } = P;
   const { root, colliders } = out;
-  const b = new Builder(128, [t.x0, t.z0]);
+  const b = new Builder(128, [t.x0, t.z0], 30000);
   const height = (x: number, z: number) => (x >= t.x0 && z >= t.z0 && x < t.x0 + t.size && z < t.z0 + t.size ? t.height(x, z) : P.height(x, z));
   /** 建物や塀や木を置く高さ */
   const k = new Kit(b, m, height);
@@ -135,7 +135,7 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
 
   // ---- 建物 ----
   const ground = new Map<number, number>();
-  const board = new SignSheet();
+  const board = new TileSigns();
   const skip = new Set(P.names.plain[`${t.i},${t.j}`]);
   /** 1階を通りの顔にした建物 */
   const fronts: XZ[] = [];
@@ -401,7 +401,7 @@ function approach(a: Approach, P: Plan, p: Kit, k: Kit, t: TileData, colliders: 
 }
 
 /** 交差点の名前、案内標識、路線番号の標識。木で隠さないように、立てた場所を返す */
-function* roadSigns(P: Plan, k: Kit, t: TileData, board: SignSheet, colliders: Collider[], inside: (x: number, z: number) => boolean, free: (x: number, z: number, r: number) => boolean): Generator<void, [number, number, number][]> {
+function* roadSigns(P: Plan, k: Kit, t: TileData, board: TileSigns, colliders: Collider[], inside: (x: number, z: number) => boolean, free: (x: number, z: number, r: number) => boolean): Generator<void, [number, number, number][]> {
   const { names, ix } = P;
   const POLE = 0xc9ccca;
   /** 標識と、そこから木を離す距離 */
@@ -615,7 +615,7 @@ function smallBridge(P: Plan, pts: XZ[], w: number, t: TileData, k: Kit, collide
   }
 }
 
-function busStop(x: number, z: number, name: string, k: Kit, t: TileData, board: SignSheet, colliders: Collider[], free: (x: number, z: number, r: number) => boolean) {
+function busStop(x: number, z: number, name: string, k: Kit, t: TileData, board: TileSigns, colliders: Collider[], free: (x: number, z: number, r: number) => boolean) {
   // 地図の点は車道の上にもあるので、近くの歩道か敷地へ寄せる
   for (let r = 0; r < 7; r += 0.5) for (let a = 0; a < 12; a++) {
     const [px, pz] = [x + Math.cos(a * 0.524) * r, z + Math.sin(a * 0.524) * r];
@@ -756,18 +756,32 @@ function signalSpot(P: Plan, a: Approach, x: number, z: number) {
   return { h: P.ix.nodes[a.node].h + CURB - 0.05, arm: Math.max(2.4, Math.min(6.5, lat - lane.half + lane.lane * 0.9)) };
 }
 
-/** 信号機は、遠くからも見えるので、はじめに全部作っておく */
+/** 信号機の柱をまとめる升目の大きさ [m] */
+export const SIGNAL_CELL = 192;
+
+/** 信号機は、遠くからも見えるので、はじめに全部作っておく。升目ごとに1つにまとめ、遠い升目は描かずに済むようにする */
 export function routeSignals(P: Plan, signals: SignalSystem, root: Group, poles: [number, number, number, number, number][]) {
   const out: Collider[] = [];
+  const cells = new Map<string, { b: Builder; x: number; z: number; root: Group }>();
   for (const [ei, end, x, z] of poles) {
     const e = P.ix.edges[ei];
     const a = P.approaches.find((q) => q.edge === e && q.end === end);
     if (!a || a.group < 0) continue;
-    const b = new Builder(160, [Math.round(x), Math.round(z)]);
+    const [i, j] = [Math.floor(x / SIGNAL_CELL), Math.floor(z / SIGNAL_CELL)];
+    const key = `${i},${j}`;
+    let c = cells.get(key);
+    if (!c) {
+      const [cx, cz] = [(i + 0.5) * SIGNAL_CELL, (j + 0.5) * SIGNAL_CELL];
+      cells.set(key, (c = { b: new Builder(1e6, [cx, cz]), x: cx, z: cz, root: new Group() }));
+    }
     const { h, arm } = signalSpot(P, a, x, z);
-    signalPole(new Kit(b, P.m, () => h), signals, x, z, a.yaw, arm, a.group);
+    signalPole(new Kit(c.b, P.m, () => h), signals, x, z, a.yaw, arm, a.group);
     out.push(circle(x, z, 0.14, '信号機の柱'));
-    b.finish(root);
   }
-  return out;
+  for (const c of cells.values()) {
+    c.b.finish(c.root);
+    still(c.root);
+    root.add(c.root);
+  }
+  return { poles: out, cells: [...cells.values()].map(({ x, z, root }) => ({ x, z, root })) };
 }

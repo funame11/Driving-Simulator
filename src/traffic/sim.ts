@@ -83,7 +83,7 @@ export class TrafficSim {
       if (l.prev.length !== 1) continue;
       const twins = net.lanes[l.prev[0]].next.filter((id) => id !== l.id);
       if (!twins.length) continue;
-      const far = (id: number, s: number) => { pointAt(net.lanes[id], Math.min(s, net.lanes[id].len), pf); return Math.hypot(pt.x - pf.x, pt.z - pf.z) > 2.4; };
+      const far = (id: number, s: number) => { pointAt(net.lanes[id], Math.min(s, net.lanes[id].len), pf); return (pt.x - pf.x) ** 2 + (pt.z - pf.z) ** 2 > 2.4 ** 2; };
       let s = 0;
       for (; s < l.len; s += 1) {
         pointAt(l, s, pt);
