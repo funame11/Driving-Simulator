@@ -496,7 +496,7 @@ function begin() {
     if (live && view === 'cockpit' && mirrorsOn) {
       const truck = session.vehicle.spec.body.style === 'truck';
       const m = touch ? 8 : 12;
-      let w = touch ? (tall ? W * 0.31 : Math.min(170, W * 0.19)) : Math.max(150, Math.min(290, W * 0.19));
+      let w = touch ? (tall ? W * 0.31 : Math.min(170, W * 0.19, H * 0.36)) : Math.max(150, Math.min(290, W * 0.19));
       let hh = (w * 172) / 256;
       if (truck) {
         hh = Math.min(H * 0.36, w * 1.25);
@@ -507,9 +507,9 @@ function begin() {
     }
     let bk = 0;
     if (live && session.vehicle.power.gear === 'R' && session.vehicle.power.engine !== 'off' && (touch || view !== 'cockpit' || W < 1000 || H < 600)) {
-      const w = touch ? (tall ? W * 0.62 : Math.min(260, W * 0.31)) : Math.min(380, W * 0.3);
+      const w = touch ? (tall ? W * 0.62 : Math.min(260, W * 0.31, H * 0.6)) : Math.min(380, W * 0.3);
       const hh = (w * 187) / 320;
-      const y = st + (touch ? (tall ? Math.max(bottom + 66, 74) : 60) : 12);
+      const y = st + (touch ? (tall ? Math.max(bottom + 10, 104) : 60) : 12);
       panels.push({ key: 'back', x: (W - w) / 2, y, w, h: hh });
       bk = y + hh + 8 - st;
     }

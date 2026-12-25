@@ -45,6 +45,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-v
 .frame { border: 2px solid rgb(255 255 255 / .5); border-radius: 8px; }
 .frame span { position: absolute; left: 5px; bottom: 5px; max-width: calc(100% - 10px); display: flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 6px; background: rgb(0 0 0 / .72); font-size: 13px; line-height: 1.5; white-space: nowrap; }
 [data-device="touch"] .frame span { padding: 2px 6px; font-size: 12px; }
+[data-device="touch"] .slim .frame:not(.back) span { left: 2px; padding: 2px 3px; font-size: 11px; max-width: none; }
 .frame svg { width: 15px; height: 15px; color: #7be0a6; }
 .frame.hint { border: 4px solid var(--yellow); }
 .frame.hint span { background: var(--yellow); color: var(--on-yellow); font-weight: 700; }
@@ -144,17 +145,28 @@ button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-v
 /* 部屋のミラーと右のミラーの間に置く */
 @media (min-width: 1000px) { [data-device="key"] .top { left: 59.5%; } }
 
-/* ---- タッチ操作：横向き ---- */
+/* ---- タッチ操作：横向き ----
+   前の景色をふさがないよう、操作は下の1段に、案内と地図は左右のミラーの下に寄せる。
+   左から ハンドル → シフト → ウインカー・装備・うしろ → ペダル */
 .touch { display: none; }
+[data-device="touch"] {
+  --d: min(50vh, 30vw, 250px); /* ハンドル */
+  --gx: calc(16px + var(--d) + var(--l)); /* シフトの左端 */
+  --gw: 50px;
+  --bx: calc(var(--gx) + var(--gw) + 8px); /* シフトの右どなり */
+  --u: clamp(48px, 6.6vw, 56px); /* 小さいボタンの幅 */
+  --row: calc(10px + var(--b)); /* 小さいボタンの段の高さ */
+  --mid: calc((var(--bx) + 100vw - 190px - var(--r)) / 2); /* シフトとペダルの間 */
+}
 [data-device="touch"] .touch { display: block; }
 [data-device="touch"] .hud kbd, [data-device="touch"] .bars, [data-device="touch"] .tires { display: none; }
 [data-device="touch"] .low, [data-device="touch"] .corner { display: contents; }
 [data-device="touch"] .low > *, [data-device="touch"] .corner > * { position: absolute; margin: 0; padding: 0; border: 0; }
-.wheel { --d: min(50vh, 30vw, 250px); left: calc(10px + var(--l)); bottom: calc(10px + var(--b)); width: var(--d); height: var(--d); border-radius: 50%; }
+.wheel { left: calc(10px + var(--l)); bottom: calc(10px + var(--b)); width: var(--d); height: var(--d); border-radius: 50%; }
 .wheel svg { width: 100%; height: 100%; opacity: .95; filter: drop-shadow(0 1px 1px rgb(255 255 255 / .35)); }
-.pedals { right: calc(12px + var(--r)); bottom: calc(10px + var(--b)); display: flex; align-items: flex-end; gap: 8px; }
-.pedal { position: relative; width: 72px; height: min(44vh, 190px); border-radius: 14px; background: rgb(21 24 27 / .86); border: 2px solid #8a959c; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; font-size: 14px; font-weight: 700; }
-.pedal.brake { width: 92px; }
+.pedals { right: calc(12px + var(--r)); bottom: calc(10px + var(--b)); display: flex; align-items: flex-end; gap: 8px; width: 172px; }
+.pedal { position: relative; flex: 72; min-width: 0; height: min(44vh, 190px); border-radius: 14px; background: rgb(21 24 27 / .86); border: 2px solid #8a959c; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.pedal.brake { flex-grow: 92; }
 .pedal i { position: absolute; inset: 0; transform-origin: bottom; transform: scaleY(0); background: #1f6fb8; }
 .pedal.brake i { background: #b8402f; }
 .pedal span { position: relative; }
@@ -167,33 +179,33 @@ button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-v
 [data-device="touch"] .limit { width: 34px; height: 34px; border-width: 4px; font-size: 14px; }
 [data-device="touch"] .corner .menu { right: calc(var(--mw) + 16px + var(--r)); top: calc(8px + var(--t)); width: 48px; justify-content: center; }
 [data-device="touch"] .corner .menu span { display: none; }
-[data-device="touch"] .top { top: calc(var(--mh) + 10px + var(--t)); width: min(340px, 42vw); }
-[data-device="touch"] .guide { padding: 10px 14px 12px; }
-[data-device="touch"] .guide .dots { margin-bottom: 7px; }
+[data-device="touch"] .top { left: calc(50% + 8px); top: calc(62px + var(--t)); width: min(340px, 42vw); }
+[data-device="touch"] .guide { padding: 9px 14px 10px; }
+[data-device="touch"] .guide .dots { margin-bottom: 6px; }
 [data-device="touch"] .guide b { font-size: 18px; }
-[data-device="touch"] .guide p { font-size: 14px; line-height: 1.45; margin-top: 1px; }
-[data-device="touch"] .low .shift { right: calc(192px + var(--r)); bottom: calc(10px + var(--b)); width: 50px; padding: 2px; border-radius: 12px; background: var(--glass); flex-direction: column; gap: 0; }
-[data-device="touch"] .shift button { height: min(44px, 11.2vh); width: 46px; border-radius: 10px; }
-.corner, .low { --bx: calc(20px + min(50vh, 30vw, 250px) + var(--l)); }
-[data-device="touch"] .low .blinkers { left: var(--bx); bottom: calc(10px + var(--b)); gap: 6px; }
-[data-device="touch"] .blinkers .tool { width: 56px; height: 48px; border-radius: 12px; background: var(--glass); color: var(--ink); }
+[data-device="touch"] .guide p { font-size: 14px; line-height: 1.4; margin-top: 1px; }
+[data-device="touch"] .toast { padding: 5px 14px; }
+[data-device="touch"] .low .shift { left: var(--gx); bottom: calc(10px + var(--b)); width: var(--gw); padding: 2px; border-radius: 12px; background: var(--glass); flex-direction: column; gap: 0; }
+[data-device="touch"] .shift button { height: min(46px, 11.6vh); width: 100%; border-radius: 10px; }
+[data-device="touch"] .low .blinkers { left: var(--bx); bottom: var(--row); gap: 6px; }
+[data-device="touch"] .blinkers .tool { width: var(--u); height: 48px; border-radius: 12px; background: var(--glass); color: var(--ink); }
 [data-device="touch"] .blinkers .tool.on { color: #7ba48c; }
 [data-device="touch"] .blinkers .tool.lit { color: #4cf08f; }
-[data-device="touch"] .corner .tools { left: calc(var(--bx) + 124px); bottom: calc(10px + var(--b)); padding: 0 12px; border-radius: 12px; }
-[data-device="touch"] .corner .back { display: flex; left: var(--bx); bottom: calc(64px + var(--b)); padding: 0 12px; border-radius: 12px; }
+/* アイコンの下に名前を置いて、幅をそろえる */
+[data-device="touch"] .corner .tools, [data-device="touch"] .corner .back { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: var(--u); height: 48px; bottom: var(--row); border-radius: 12px; font-size: 12px; line-height: 1.25; }
+[data-device="touch"] .corner .tools { left: calc(var(--bx) + 2 * var(--u) + 12px); }
+[data-device="touch"] .corner .back { left: calc(var(--bx) + 3 * var(--u) + 18px); }
 [data-device="touch"] .corner .look svg { width: 24px; height: 24px; }
-[data-device="touch"] .nomirror .corner .look { display: flex; padding: 0 12px; }
+[data-device="touch"] .nomirror .corner .look:not(.back) { display: flex; padding: 0 12px; }
 [data-device="touch"] .corner .look.left { left: calc(8px + var(--l)); top: calc(8px + var(--t)); }
 [data-device="touch"] .corner .look.right { right: calc(8px + var(--r)); top: calc(8px + var(--t)); }
 [data-device="touch"] .nomirror .corner .menu { right: calc(136px + var(--r)); }
-[data-device="touch"] .nomirror .top { top: calc(66px + var(--t)); }
-[data-device="touch"] .drawer { left: calc(20px + min(50vh, 30vw, 250px) + var(--l)); right: auto; bottom: calc(66px + var(--b)); width: 288px; z-index: 2; }
+[data-device="touch"] .drawer { left: var(--bx); right: auto; bottom: calc(var(--row) + 56px); width: min(288px, calc(100vw - var(--bx) - 192px - var(--r))); z-index: 2; }
 [data-device="touch"] .drawer .tool { height: 50px; }
 /* 使っている装備は、ボタンの角に重ねて幅を変えない */
 [data-device="touch"] .active { position: absolute; right: -6px; top: -12px; gap: 2px; padding: 2px 4px; border-radius: 8px; background: var(--panel); }
 [data-device="touch"] .active svg { width: 17px; height: 17px; }
-/* 駐車中は、バックモニターのすぐ下に助言と数字を1行ずつ出す。ハンドルとシフトの間に置く */
-[data-device="touch"] { --mid: calc((var(--l) + min(50vh, 30vw, 250px) + 100vw - 232px - var(--r)) / 2); }
+/* 駐車中は、バックモニターのすぐ下に助言と数字を1行ずつ出す。シフトとペダルの間に置く */
 [data-device="touch"] .park { right: auto; bottom: auto; left: var(--mid); top: calc(var(--bk) + 46px); transform: translateX(-50%); padding: 5px 12px; }
 [data-device="touch"] .park svg { display: none; }
 [data-device="touch"] .park dl { display: flex; gap: 14px; }
@@ -203,10 +215,10 @@ button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-v
 [data-device="touch"] .parking .top { left: var(--mid); top: var(--bk) !important; width: max-content; }
 [data-device="touch"] .parking .guide { padding: 6px 14px; }
 [data-device="touch"] .parking .guide b { font-size: 17px; white-space: nowrap; }
-[data-device="touch"] .parking .guide p, [data-device="touch"] .parking .guide .dots, [data-device="touch"] .parking .corner .back { display: none; }
+[data-device="touch"] .parking .guide p, [data-device="touch"] .parking .guide .dots { display: none; }
 @media (max-width: 760px) and (orientation: landscape) {
-  [data-device="touch"] .top { left: var(--mid); width: 224px; }
-  [data-device="touch"] .navi.on ~ .toast { padding: 3px 10px; font-size: 13px; }
+  [data-device="touch"] .drawer { padding: 6px; gap: 4px; }
+  [data-device="touch"] .drawer .tool { font-size: 11px; white-space: nowrap; }
   [data-device="touch"] .parking .guide { padding: 5px 10px; }
   [data-device="touch"] .parking .guide b { font-size: 15px; }
   [data-device="touch"] .park { top: calc(var(--bk) + 38px); padding: 4px 10px; }
@@ -214,25 +226,31 @@ button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-v
   [data-device="touch"] .park dl > div { display: flex; align-items: center; gap: 6px; }
   [data-device="touch"] .park dd { font-size: 16px; }
 }
+/* とても小さい画面では、装備とうしろをウインカーの上に重ねる */
+@media (max-width: 640px) and (orientation: landscape) {
+  [data-device="touch"] .corner .tools, [data-device="touch"] .corner .back { bottom: calc(var(--row) + 54px); }
+  [data-device="touch"] .corner .tools { left: var(--bx); }
+  [data-device="touch"] .corner .back { left: calc(var(--bx) + var(--u) + 6px); }
+  [data-device="touch"] .drawer { bottom: calc(44vh + 14px + var(--b)); width: 270px; }
+}
 
-/* ---- タッチ操作：縦向き ---- */
+/* ---- タッチ操作：縦向き ----
+   下から、ハンドル・シフト・ペダルの段、小さいボタンの段、案内と地図の段。どれも車の内装の上におさめる */
 @media (orientation: portrait) {
-  [data-device="touch"] { --mid: 50%; }
-  .wheel { --d: min(50vw, 38vh, 300px); }
-  .pedal { width: 64px; height: min(24vh, 200px); }
-  .pedal.brake { width: 84px; }
+  [data-device="touch"] { --d: min(42vw, 34vh, 280px); --gw: 42px; --u: 56px; --mid: 50%; --row: calc(18px + var(--d) + var(--b)); --deck: calc(var(--row) + 56px); --mapw: min(36vw, 170px); }
+  .pedals { width: min(180px, calc(100vw - var(--gx) - var(--gw) - 16px - var(--r))); right: calc(10px + var(--r)); gap: 6px; }
+  .pedal { height: var(--d); font-size: 13px; }
   [data-device="touch"] .low .dash { left: 50%; height: auto; flex-direction: column; gap: 4px; padding: 7px 10px; }
   [data-device="touch"] .speed { min-width: 0; }
   [data-device="touch"] .corner .menu { right: calc(8px + var(--r)); top: calc(var(--mh) + 10px + var(--t)); }
-  [data-device="touch"] .nomirror .corner .menu { right: calc(8px + var(--r)); top: calc(66px + var(--t)); }
-  [data-device="touch"] .top { top: calc(var(--mh) + 68px + var(--t)); width: min(420px, calc(100vw - 24px)); }
-  [data-device="touch"] .nomirror .top { top: calc(124px + var(--t)); }
-  [data-device="touch"] .low .shift { right: calc(12px + var(--r)); bottom: calc(20px + min(24vh, 200px) + var(--b)); width: auto; flex-direction: row; }
-  [data-device="touch"] .shift button { width: 40px; height: 46px; }
-  [data-device="touch"] .low .blinkers { left: calc(12px + var(--l)); bottom: calc(20px + min(50vw, 38vh, 300px) + var(--b)); }
-  [data-device="touch"] .corner .tools { left: calc(12px + var(--l)); bottom: calc(76px + max(min(50vw, 38vh, 300px), min(24vh, 200px)) + var(--b)); }
-  [data-device="touch"] .corner .back { left: auto; right: calc(12px + var(--r)); bottom: calc(80px + max(min(50vw, 38vh, 300px), min(24vh, 200px)) + var(--b)); }
-  [data-device="touch"] .drawer { left: calc(12px + var(--l)); width: calc(100vw - 24px); max-width: 440px; bottom: calc(132px + max(min(50vw, 38vh, 300px), min(24vh, 200px)) + var(--b)); }
+  [data-device="touch"] .top { left: calc(50% - 28px); top: calc(var(--mh) + 10px + var(--t)); width: min(420px, calc(100vw - 76px)); }
+  [data-device="touch"] .nomirror .corner .menu { right: calc(8px + var(--r)); top: calc(104px + var(--t)); }
+  [data-device="touch"] .nomirror .top { top: calc(104px + var(--t)); }
+  [data-device="touch"] .shift button { height: calc((var(--d) - 4px) / 4); }
+  [data-device="touch"] .low .blinkers { left: calc(10px + var(--l)); }
+  [data-device="touch"] .corner .tools { left: auto; right: calc(16px + var(--u) + var(--r)); }
+  [data-device="touch"] .corner .back { left: auto; right: calc(10px + var(--r)); }
+  [data-device="touch"] .drawer { left: calc(10px + var(--l)); width: calc(100vw - 20px); max-width: 440px; bottom: var(--deck); }
 }
 
 /* ---- スタート画面 ---- */
@@ -543,23 +561,44 @@ details[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px
 .mcredit { position: absolute; right: calc(8px + var(--r)); bottom: calc(6px + var(--b)); max-width: calc(100% - var(--side) - 24px); padding: 1px 6px; border-radius: 4px; background: rgb(247 248 248 / .8); color: #3d474c; font-size: 11px; pointer-events: none; }
 .mcredit:empty { display: none; }
 
-[data-device="touch"] .mini { right: calc(8px + var(--r)); bottom: auto; top: calc(var(--mh) + 8px + var(--t)); width: max(var(--mw) - 8px, 120px); height: calc(56vh - var(--mh) - 30px - var(--t) - var(--b)); min-height: 78px; max-height: 150px; }
+[data-device="touch"] .mini { right: calc(8px + var(--r)); bottom: auto; top: calc(var(--mh) + 6px + var(--t)); width: max(var(--mw) - 8px, 120px); height: calc(56vh - var(--mh) - 24px - var(--t) - var(--b)); min-height: 64px; max-height: 150px; }
 [data-device="touch"] .mini.only-icon { width: 48px; height: 48px; min-height: 0; justify-content: center; padding: 0; background: var(--glass); }
 [data-device="touch"] .only-icon .mini-icon span { display: none; }
 [data-device="touch"] .mini-foot { font-size: 12px; padding: 2px 7px; }
-[data-device="touch"] .nomirror .mini { top: calc(64px + var(--t)); }
-[data-device="touch"] .go-main { gap: 10px; padding: 4px 12px 5px 8px; }
-[data-device="touch"] .go-icon svg { width: 38px; height: 38px; }
-[data-device="touch"] .navi b { font-size: 24px; }
-[data-device="touch"] .navi .what { font-size: 14px; line-height: 1.3; }
-[data-device="touch"] .go-note span { padding: 3px 10px; font-size: 14px; }
+[data-device="touch"] .nomirror .mini { top: calc(64px + var(--t)); height: calc(56vh - 82px - var(--t) - var(--b)); }
+/* 曲がるところの案内は、左のミラーの下。やることがあるあいだは、道の名前の代わりにそれを出す */
+[data-device="touch"] .navi { position: absolute; left: calc(8px + var(--l)); top: calc(var(--mh) + 6px + var(--t)); width: max(var(--mw) - 8px, 152px); padding: 2px; border-radius: 10px; overflow: hidden; }
+[data-device="touch"] .nomirror .navi { top: calc(64px + var(--t)); }
+[data-device="touch"] .parking .navi { display: none; }
+[data-device="touch"] .go-main { gap: 8px; padding: 2px 8px 3px 5px; border: 0; }
+[data-device="touch"] .go-icon svg { width: 34px; height: 34px; }
+[data-device="touch"] .navi b { font-size: 24px; line-height: 1.05; }
+[data-device="touch"] .navi.lost b { font-size: 17px; line-height: 1.4; }
+[data-device="touch"] .navi .what { font-size: 13px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-device="touch"] .go-note:not(:empty) { margin: 0; }
+[data-device="touch"] .go-note span { padding: 1px 6px; border-radius: 0 0 8px 8px; font-size: 14px; }
+[data-device="touch"] .navi:has(.do) .what { display: none; }
+[data-device="touch"] .navi:has(.do) .go-icon svg { width: 28px; height: 28px; }
 @media (max-width: 820px) { [data-device="key"] .mini { bottom: calc(180px + var(--b)); width: 180px; height: 150px; } }
 @media (max-height: 560px) { [data-device="key"] .mini { width: 180px; height: 150px; } }
 @media (orientation: portrait) {
-  [data-device="touch"] .mini, [data-device="touch"] .nomirror .mini { top: auto; bottom: calc(136px + max(min(50vw, 38vh, 300px), min(24vh, 200px)) + var(--b)); width: 138px; height: 122px; }
+  [data-device="touch"] .mini, [data-device="touch"] .nomirror .mini { top: auto; bottom: var(--deck); width: var(--mapw); height: clamp(92px, 14vh, 150px); }
+  [data-device="touch"] .navi, [data-device="touch"] .nomirror .navi { top: auto; bottom: var(--deck); width: calc(100vw - var(--mapw) - 24px - var(--l) - var(--r)); max-width: 300px; }
+  .hud:has(.drawer:not([hidden])) .navi { display: none; }
+  [data-device="touch"] .go-main { padding: 6px 10px 7px 8px; }
+  [data-device="touch"] .navi .go-icon svg { width: 44px !important; height: 44px !important; }
+  [data-device="touch"] .navi b { font-size: 28px; }
+  [data-device="touch"] .navi .what { display: block !important; font-size: 14px; }
+  [data-device="touch"] .go-note span { padding: 4px 8px; font-size: 15px; }
   .mside { inset: auto 0 0 0; width: 100%; height: 46%; padding: 8px 0 0; border-radius: 16px 16px 0 0; }
   .mapview { --side: 0px; }
   .mcredit { bottom: calc(46% + 4px); max-width: calc(100% - 16px); }
+}
+/* 縦に長いミラーの車では、ミラーの下が空かないので、横に置く */
+@media (orientation: landscape) {
+  [data-device="touch"] .go-note:not(:has(.do)) { display: none; }
+  [data-device="touch"] .slim .navi { left: calc(var(--mw) + 16px + var(--l)); top: calc(8px + var(--t)); width: 152px; }
+  [data-device="touch"] .slim .mini { right: calc(var(--mw) + 16px + var(--r)); top: calc(62px + var(--t)); height: 84px; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
   .mside { padding-top: calc(4px + var(--t)); }
