@@ -285,6 +285,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
         return out;
       },
     },
+    outside: (x, z) => !exists.has(key(Math.floor(x / size), Math.floor(z / size))),
     async load(x, z) {
       while (!done(x, z, FIRST)) {
         step(x, z, 40);

@@ -621,6 +621,8 @@ details[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px
   .togo { min-height: 44px; margin-top: 4px; }
 }
 
+/* 街の端で、車の向きを変えるとき */
+.dip { position: absolute; inset: 0; background: #0c0e0f; opacity: 0; pointer-events: none; }
 .loading { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(12 14 15 / .6); font-size: 17px; font-weight: 700; pointer-events: auto; }
 .loading.first { background: var(--panel); }
 .fail { position: absolute; inset: 0; padding: 24px; display: grid; place-content: center; text-align: center; background: var(--panel); pointer-events: auto; }

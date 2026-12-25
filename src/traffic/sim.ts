@@ -504,9 +504,9 @@ export class TrafficSim {
 
   /** 街の外へ出た車を、別の道の端から入ってくる車として使い直す */
   private reenter(c: AiCar, player: PlayerInfo | null) {
-    // プレイヤーの後ろ側なら、近くても入れ替える
+    // プレイヤーの後ろ側なら、近くても入れ替える。前でも、道をふさいだままにはしない
     const back = !!player && (c.x - player.x) * player.dx + (c.z - player.z) * player.dz < -3;
-    if (player && this.roam) return Math.hypot(player.x - c.x, player.z - c.z) > (c.stuck > 6 ? (back ? 14 : 35) : 90) && (this.recycleNow(c, player) || this.relocate(c, player));
+    if (player && this.roam) return Math.hypot(player.x - c.x, player.z - c.z) > (c.stuck > 9 ? 0 : c.stuck > 6 ? (back ? 14 : 35) : 90) && (this.recycleNow(c, player) || this.relocate(c, player));
     const from = this.entrances[(this.r() * this.entrances.length) | 0];
     if (!from || this.cars.some((o) => o !== c && o.lane === from && o.s < 26)) return false;
     if (player && Math.hypot(player.x - from.x[0], player.z - from.z[0]) < 90) return false;

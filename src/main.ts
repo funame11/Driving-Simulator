@@ -77,8 +77,10 @@ function begin() {
     stop: () => { nav!.stop(); voice.stop(); goal(); },
   });
   if (escaped) menu.notice(escaped);
+  /** 向きを変えたときに、画面を一瞬暗くする */
+  const dip = h('div', { class: 'dip' });
   const loading = h('div', { class: 'loading first', role: 'status' }, '読み込んでいます');
-  ui.replaceChildren(hud.root, pad.root, menu.root, paused.root, result.root, atlas.root, loading);
+  ui.replaceChildren(dip, hud.root, pad.root, menu.root, paused.root, result.root, atlas.root, loading);
   document.body.dataset.off = '';
 
   // ---- 読み込み ----
@@ -491,6 +493,10 @@ function begin() {
     hud.say(`${label}に接触しました（時速${Math.max(1, Math.round(speed * 3.6))} km）`, 3.2);
   };
   session.onBlink = (on) => sound.tick(on);
+  session.onTurnBack = () => {
+    dip.animate([{ opacity: 1 }, { opacity: 1, offset: 0.25 }, { opacity: 0 }], 900);
+    hud.say('この先の街は、まだありません。向きを変えました', 4);
+  };
 
   // ---- 画面の配置 ----
   const probe = h('div', { style: 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px)' });

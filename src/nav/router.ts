@@ -145,7 +145,7 @@ export class Router {
   /** 目的地の円の中にある点。なければ、いちばん近い車線の点 */
   private goals(p: Place) {
     const out: number[] = [];
-    // 行き止まりの車線は、通行止めの柵の手前までにする
+    // 行き止まりの車線は、終わりの手前までにする
     const ok = (q: number) => {
       const l = this.net.lanes[this.lane[q]];
       return l.junction < 0 && (l.next.length > 0 || l.len - l.s[q - this.first[l.id]] > 12);
