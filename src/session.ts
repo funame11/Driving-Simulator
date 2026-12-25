@@ -9,6 +9,7 @@ import { Vehicle } from './physics/vehicle';
 import type { Settings } from './settings';
 import { TrafficSim } from './traffic/sim';
 import { TrafficView } from './traffic/view';
+import { still } from './world/builder';
 import { buildCity } from './world/city';
 import { Environment } from './world/env';
 import { buildGinza } from './world/ginza';
@@ -50,7 +51,7 @@ export interface Drive {
 /** 場所・車・交通・カメラ・描画をまとめて動かす */
 export class Session {
   readonly renderer: WebGLRenderer;
-  readonly scene = new Scene();
+  readonly scene = still(new Scene());
   readonly camera = new PerspectiveCamera(58, 1, 0.1, 500);
   readonly env: Environment;
   world!: World;
@@ -80,6 +81,8 @@ export class Session {
   private grid!: Pick<ColliderGrid, 'near'>;
   /** まわりの街を取り寄せているので、車を止めて待っている */
   waiting = false;
+  /** 動きが重いとき、ミラーを1コマに1枚ずつ描く */
+  eased = false;
   private near: Collider[] = [];
   private quality: Quality = 'mid';
   private look = { yaw: 0, pitch: 0, lean: 0 };
@@ -104,6 +107,8 @@ export class Session {
     this.renderer.shadowMap.type = PCFShadowMap;
     this.env = new Environment(this.scene, this.renderer);
     this.camera.rotation.order = 'YXZ';
+    // 物の位置は、render の始めに1回だけ計算する（ミラーを描くたびには計算し直さない）
+    this.scene.matrixWorldAutoUpdate = false;
     const mk = (flip: boolean) => {
       const g = new PlaneGeometry(1, 1).translate(0.5, 0.5, 0);
       const uv = g.getAttribute('uv');
@@ -156,6 +161,21 @@ export class Session {
     await this.prepare(s, keep);
     this.loadMood(s);
     this.loadCar(s, keep);
+    await this.warm();
+  }
+
+  /** 描き始める前に、画面用とミラー用のシェーダーをまとめて用意する。1つずつ待たずにすむので、早く終わる */
+  private async warm() {
+    const r = this.renderer;
+    r.compile(this.scene, this.camera);
+    if (this.quality !== 'low') {
+      r.setRenderTarget(this.mirrors.target.room);
+      r.compile(this.scene, this.camera);
+      r.setRenderTarget(null);
+    }
+    const until = performance.now() + 8000;
+    const busy = () => r.info.programs?.some((p) => !(p as unknown as { isReady(): boolean }).isReady());
+    while (busy() && performance.now() < until) await new Promise((ok) => setTimeout(ok, 8));
   }
 
   /** 走りながら読み込む場所で、出発位置（keep なら今の位置）のまわりがそろうのを待つ */
@@ -393,8 +413,7 @@ export class Session {
     if (ox || oy) cam.setViewOffset(this.size.w, this.size.h, ox * this.size.w, oy * this.size.h, this.size.w, this.size.h);
     else if (cam.view) cam.clearViewOffset();
     cam.updateProjectionMatrix();
-    this.scene.updateMatrixWorld();
-    if (!cam.parent) cam.updateMatrixWorld();
+    cam.updateWorldMatrix(true, false);
   }
   fov = 58;
   /** メニューで隠れない側に車を寄せる量（画面に対する割合） */
@@ -404,6 +423,7 @@ export class Session {
 
   render() {
     const r = this.renderer;
+    this.scene.updateMatrixWorld();
     const inside = this.mode === 'cockpit';
     const use: Record<ViewKey, boolean> = { left: inside, right: inside, room: inside, back: inside && this.vehicle.power.gear === 'R' && this.vehicle.power.engine !== 'off' };
     for (const p of this.panels) use[p.key] = true;
@@ -415,7 +435,7 @@ export class Session {
       if (y > -0.1 && !shown.has('right')) use.right = Math.abs(y) < 0.6 && this.camera.aspect > 1.5;
       if (y < -0.7 || y > 1.7) use.room = false;
     }
-    this.mirrors.render(r, this.scene, use, [this.env.sun.target]);
+    this.mirrors.render(r, this.scene, use, [this.env.sun.target], this.eased);
     r.render(this.scene, this.camera);
     for (const k of ['left', 'right', 'room', 'back'] as const) this.overlayMesh[k].visible = false;
     if (this.panels.length) {

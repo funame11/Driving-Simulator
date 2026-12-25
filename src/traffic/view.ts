@@ -4,6 +4,7 @@ import { carLamps } from '../car/shape';
 import type { Ground } from '../physics/ground';
 import { CARS } from '../physics/specs';
 import { canvasTexture } from '../world/materials';
+import { still } from '../world/builder';
 import { additive } from '../world/env';
 import { CAR_COLORS } from '../world/props';
 import type { TrafficSim } from './sim';
@@ -17,7 +18,7 @@ const P = new Vector3();
 
 /** 他の車をまとめて描く */
 export class TrafficView {
-  readonly group = new Group();
+  readonly group = still(new Group());
   private sets = new Map<number, { cars: number[]; fleet: Fleet; type: number; brake: InstancedMesh; left: InstancedMesh; right: InstancedMesh; head: InstancedMesh }>();
   private pool: InstancedMesh;
   private mats: Material[] = [];

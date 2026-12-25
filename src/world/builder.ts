@@ -1,8 +1,13 @@
-import { BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, Sphere, Vector3, type Material } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, Sphere, Vector3, type Material, type Object3D } from 'three';
 import { getQuality } from './materials';
+import { slotOf } from './sign-sheet';
 
 interface Bucket {
   mat: Material;
+  /** 材質の番号と、升目 */
+  id: number;
+  i: number;
+  j: number;
   pos: number[];
   nor: number[];
   uv: number[];
@@ -29,22 +34,40 @@ const q = new Vector3();
 
 export type P3 = [number, number, number];
 
+/** 動かない入れ物。毎コマ位置を計算し直さないようにして、中身の計算も省く */
+export function still<T extends Object3D>(o: T): T {
+  o.updateMatrix();
+  o.matrixAutoUpdate = false;
+  return o;
+}
+
 /** 細かい部品を材質と区画ごとに1つの網目へまとめ、描画回数を減らす */
 export class Builder {
   private buckets = new Map<string, Bucket>();
   private ids = new Map<Material, number>();
-  readonly extras = new Group();
+  /** 直前に使ったまとまり。同じ所へ続けて足すことが多い */
+  private last: Bucket | null = null;
+  readonly extras = still(new Group());
 
-  /** origin を渡すと、そこを原点とした小さな座標で持つ（遠い場所でも形が崩れない） */
-  constructor(private cell = 160, private origin: [number, number] = [0, 0]) {}
+  /** origin を渡すと、そこを原点とした小さな座標で持つ（遠い場所でも形が崩れない）。small は、升目をまたいでまとめる大きさ（頂点の番号の数） */
+  constructor(private cell = 160, private origin: [number, number] = [0, 0], private small = 600) {}
 
   private bucket(mat: Material, x: number, z: number, cast: boolean, receive: boolean): Bucket {
+    const i = Math.floor(x / this.cell);
+    const j = Math.floor(z / this.cell);
+    const l = this.last;
+    if (l && l.mat === mat && l.i === i && l.j === j && l.cast === cast) return l;
+    const id = this.idOf(mat);
+    const key = `${id}|${i}|${j}|${cast ? 1 : 0}`;
+    let b = this.buckets.get(key);
+    if (!b) this.buckets.set(key, (b = { mat, id, i, j, pos: [], nor: [], uv: [], col: [], idx: [], cast, receive }));
+    return (this.last = b);
+  }
+
+  private idOf(mat: Material) {
     let id = this.ids.get(mat);
     if (id === undefined) this.ids.set(mat, (id = this.ids.size));
-    const key = `${id}|${Math.floor(x / this.cell)}|${Math.floor(z / this.cell)}|${cast ? 1 : 0}`;
-    let b = this.buckets.get(key);
-    if (!b) this.buckets.set(key, (b = { mat, pos: [], nor: [], uv: [], col: [], idx: [], cast, receive }));
-    return b;
+    return id;
   }
 
   /** 平らな多角形（頂点は表から見て反時計回り）。扇形に分割する */
@@ -242,11 +265,20 @@ export class Builder {
     const out: Bucket[] = [];
     const open = new Map<string, Bucket>();
     const flat = getQuality() === 'low';
-    for (const [key, b] of this.buckets) {
+    for (const b of this.buckets.values()) {
       if (!b.idx.length) continue;
-      const [id, x, z, cast] = key.split('|');
-      const small = b.idx.length < 600;
-      const k = `${id}|${small ? '' : `${x}|${z}`}|${flat ? '' : cast}`;
+      const slot = slotOf(b.mat);
+      if (slot) {
+        // 看板は、大きな絵にまとめた材質に替える
+        for (let i = 0; i < b.uv.length; i += 2) {
+          b.uv[i] = slot.u + b.uv[i] * slot.w;
+          b.uv[i + 1] = slot.v + b.uv[i + 1] * slot.h;
+        }
+        b.mat = slot.mat;
+        b.id = this.idOf(slot.mat);
+      }
+      const small = b.idx.length < this.small;
+      const k = `${b.id}|${small ? '' : `${b.i}|${b.j}`}|${flat || b.cast ? 1 : 0}`;
       const to = open.get(k);
       if (!to || to.idx.length > 60000) {
         open.set(k, b);
@@ -291,5 +323,6 @@ export class Builder {
     }
     root.add(this.extras);
     this.buckets.clear();
+    this.last = null;
   }
 }

@@ -1,4 +1,4 @@
-import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, PlaneGeometry, SpotLight, type Material } from 'three';
+import { AdditiveBlending, BufferGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, SpotLight, type Material } from 'three';
 import type { Vehicle } from '../physics/vehicle';
 import { getQuality } from '../world/materials';
 import { Interior } from './interior';
@@ -54,8 +54,15 @@ export class PlayerCar {
     if (castShadow) {
       // 運転席からの視点でも、車の影は路面に落ちるようにする
       const ghost = own(new MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
-      const s = new Mesh(shape.body, ghost);
+      const g = new BufferGeometry();
+      for (const [k, a] of Object.entries(shape.body.attributes)) g.setAttribute(k, a);
+      g.setIndex(shape.body.index);
+      const s = new Mesh(g, ghost);
       s.castShadow = true;
+      // 影の地図にだけ描き、画面には1つも頂点を送らない
+      s.onBeforeShadow = () => g.setDrawRange(0, Infinity);
+      s.onAfterShadow = () => g.setDrawRange(0, 0);
+      g.setDrawRange(0, 0);
       this.root.add(s);
     }
 

@@ -1,7 +1,7 @@
 import { SRGBColorSpace, Texture, type WebGLRenderer } from 'three';
 
-// 国土交通省 PLATEAU（中央区 2025年度）から tools/ginza で作ったデータ。ビルドすると HTML の中に埋め込まれる。
-const files = import.meta.glob('../assets/ginza/*', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
+// 国土交通省 PLATEAU（中央区 2025年度）から tools/ginza で作ったデータ。1ファイルのビルドでは HTML の中に埋め込まれ、公開サイトでは銀座を選んだときに取り寄せる。
+const files = import.meta.glob('../assets/ginza/*', { eager: true, import: 'default' }) as Record<string, string>;
 
 type Arr = Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array;
 const KIND = { u1: Uint8Array, i1: Int8Array, u2: Uint16Array, i2: Int16Array, u4: Uint32Array } as const;
@@ -35,10 +35,18 @@ export async function parseGinza(gz: Uint8Array, pages: Texture[] = []): Promise
   return { pages, unit: head.unit, get };
 }
 
-const bytes = (url: string) => Uint8Array.from(atob(url.replace(/^[^,]*,/, '')), (c) => c.charCodeAt(0));
-
-/** 街の形のデータ（圧縮されたまま） */
-export const ginzaBytes = () => bytes(Object.entries(files).find(([p]) => p.endsWith('.bin'))![1]);
+/** 埋め込まれていれば取り出し、別のファイルなら取り寄せる */
+async function bytes(url: string) {
+  if (url.startsWith('data:')) {
+    const s = atob(url.slice(url.indexOf(',') + 1));
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
 
 let shape: GinzaData | null = null;
 
@@ -47,12 +55,15 @@ let shape: GinzaData | null = null;
  * すべてを広げたまま持つと数百 MB になり、スマホではページごと落ちるので、1枚ずつ広げて GPU へ送り、すぐに手放す
  */
 export async function loadGinza(renderer: WebGLRenderer, half: boolean): Promise<GinzaData> {
-  shape ??= await parseGinza(ginzaBytes());
   const list = Object.entries(files).filter(([p]) => p.endsWith('.webp')).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
+  // 圧縮されたままのデータは小さいので、まとめて取り寄せる
+  const packed = Promise.all(list.map(([, url]) => bytes(url)));
+  packed.catch(() => {});
+  shape ??= await parseGinza(await bytes(Object.entries(files).find(([p]) => p.endsWith('.bin'))![1]));
   const pages: Texture[] = [];
   try {
-    for (const [, url] of list) {
-      const im = await picture(url, half);
+    for (const data of await packed) {
+      const im = await picture(data, half);
       const t = new Texture<ImageBitmap | HTMLCanvasElement>(im);
       t.colorSpace = SRGBColorSpace;
       t.anisotropy = 8;
@@ -70,8 +81,8 @@ export async function loadGinza(renderer: WebGLRenderer, half: boolean): Promise
   return { ...shape, pages };
 }
 
-async function picture(url: string, half: boolean): Promise<ImageBitmap | HTMLCanvasElement> {
-  const blob = new Blob([bytes(url)], { type: 'image/webp' });
+async function picture(data: Uint8Array, half: boolean): Promise<ImageBitmap | HTMLCanvasElement> {
+  const blob = new Blob([data as BlobPart], { type: 'image/webp' });
   try {
     const full = await createImageBitmap(blob);
     if (!half) return full;
@@ -81,10 +92,14 @@ async function picture(url: string, half: boolean): Promise<ImageBitmap | HTMLCa
   } catch {
     // createImageBitmap が使えないブラウザ
     const im = new Image();
-    im.src = url;
-    await im.decode();
-    const k = half ? 2 : 1;
-    return shrink(im, im.width / k, im.height / k);
+    im.src = URL.createObjectURL(blob);
+    try {
+      await im.decode();
+      const k = half ? 2 : 1;
+      return shrink(im, im.width / k, im.height / k);
+    } finally {
+      URL.revokeObjectURL(im.src);
+    }
   }
 }
 

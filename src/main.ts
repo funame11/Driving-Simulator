@@ -6,7 +6,7 @@ import type { Gear } from './physics/powertrain';
 import { LESSONS, lessonAt } from './lessons';
 import { Navigator } from './nav/navigator';
 import { onRoad } from './nav/town';
-import { AutoQuality, guessQuality } from './quality';
+import { AutoQuality, guessQuality, learn, recall } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
 import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
@@ -33,7 +33,7 @@ function begin() {
   const sound = new Sound();
   const session = new Session(canvas);
   const guess = guessQuality(session.renderer.getContext());
-  let quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
+  let quality = new AutoQuality(s.quality === 'auto' ? recall(s.place, guess) : s.quality, s.quality === 'auto');
 
   let running = false; // 運転中
   let stage: 'start' | 'drive' | 'pause' | 'result' | 'map' = 'start';
@@ -76,7 +76,7 @@ function begin() {
   });
   if (escaped) menu.notice(escaped);
   const loading = h('div', { class: 'loading first', role: 'status' }, '読み込んでいます');
-  ui.append(hud.root, pad.root, menu.root, paused.root, result.root, atlas.root, loading);
+  ui.replaceChildren(hud.root, pad.root, menu.root, paused.root, result.root, atlas.root, loading);
   document.body.dataset.off = '';
 
   // ---- 読み込み ----
@@ -225,6 +225,7 @@ function begin() {
     saveSettings(s);
     if (kind === 'place') void busy(async () => { await world(); cold(); });
     else if (kind === 'quality') {
+      learn(s.place, null);
       quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
       void busy(() => { session.setQuality(quality.level); return world(true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
@@ -480,6 +481,7 @@ function begin() {
     touch = controls.device === 'touch';
     document.body.dataset.device = controls.device;
     session.resize(W, H, quality.ratio);
+    session.eased = quality.eased;
     const tall = H > W;
     session.menuShift = clear(W, H);
     if (stage === 'result' && session.focus) {
@@ -631,6 +633,7 @@ function begin() {
     const change = quality.sample(raw);
     if (change === 'ratio') layout();
     else if (change === 'level') {
+      learn(s.place, quality.level);
       session.setQuality(quality.level);
       void busy(() => world(true));
       return;

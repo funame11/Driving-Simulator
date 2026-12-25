@@ -2,14 +2,14 @@ import { CircleGeometry, Group, Mesh, type Vector3 } from 'three';
 import { ColliderGrid, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { SignalSystem } from '../traffic/signals';
-import type { P3 } from './builder';
+import { still, type P3 } from './builder';
 import { getQuality, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
 import { overSides } from './route-over';
 import { profile, routeLanes } from './route-roads';
-import { buildTile, routeSignals, type Mouth, type Plan, type TileParts } from './route-tile';
+import { buildTile, routeSignals, SIGNAL_CELL, type Mouth, type Plan, type TileParts } from './route-tile';
 import type { World } from './types';
 
 /** 読み込み中か、読み込んだ区画 */
@@ -37,7 +37,8 @@ const key = (i: number, j: number) => `${i},${j}`;
 export async function buildRoute(m: Materials, src: RouteSource): Promise<World> {
   const ix = await parseIndex(await src.index());
   src.version = ix.v;
-  const root = new Group();
+  m.streamed = true;
+  const root = still(new Group());
   const size = ix.tile;
   const low = getQuality() === 'low';
   /** 作っておく範囲と、出発や再開を待つ範囲 [m] */
@@ -107,7 +108,26 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     nearMain: (x, z) => Math.min(200, nearest(x, z, 3).d),
     has: (i, j) => exists.has(key(i, j)),
   };
-  const poles = routeSignals(plan, signals, root, ix.signals);
+  const { poles, cells: posts } = routeSignals(plan, signals, root, ix.signals);
+  const FAR = low ? 400 : 620;
+  /** 信号機を選び直した所 */
+  const postsAt = { x: Infinity, z: 0 };
+  const showSignals = (x: number, z: number) => {
+    if (Math.hypot(x - postsAt.x, z - postsAt.z) < 40) return;
+    [postsAt.x, postsAt.z] = [x, z];
+    signals.focus(x, z, FAR + 60);
+    for (const c of posts) c.root.visible = Math.hypot(c.x - x, c.z - z) < FAR + 60 + SIGNAL_CELL * 0.75;
+    // 路面の線や側溝は、遠くでは細くて見えないので描かない
+    for (const s of slots.values()) {
+      if (!s.grid) continue;
+      const d = gap(s, x, z);
+      for (const o of s.parts!.root.children) {
+        const mt = (o as Mesh).material;
+        if (mt === m.gutter) o.visible = d < 220;
+        else if (mt === m.paint) o.visible = d < 340;
+      }
+    }
+  };
   root.add(signals.buildMesh());
   const poleGrid = new ColliderGrid(poles);
 
@@ -135,6 +155,14 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     for (const x of s.parts.own) m.drop(x);
     field.dirty = lampsChanged = true;
   };
+  /** (x, z) から r [m] までにかかる区画 */
+  const around = (x: number, z: number, r: number) => {
+    const out: [number, number][] = [];
+    for (let i = Math.floor((x - r) / size); i <= Math.floor((x + r) / size); i++) for (let j = Math.floor((z - r) / size); j <= Math.floor((z + r) / size); j++) {
+      if (exists.has(key(i, j)) && gap({ i, j }, x, z) <= r) out.push([i, j]);
+    }
+    return out;
+  };
   const gap = (s: { i: number; j: number }, x: number, z: number) => Math.hypot(Math.max(s.i * size - x, 0, x - (s.i + 1) * size), Math.max(s.j * size - z, 0, z - (s.j + 1) * size));
 
   let busy = 0;
@@ -149,7 +177,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
         return;
       }
       s.data = t;
-      s.parts = { root: new Group(), colliders: [], lamps: [], trees: [], cars: [], own: [] };
+      s.parts = { root: still(new Group()), colliders: [], lamps: [], trees: [], cars: [], own: [] };
       root.add(s.parts.root);
       s.work = buildTile(t, plan, s.parts);
       failed = null;
@@ -161,38 +189,44 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     }
   };
   /** 足りない区画を取り寄せ、持ち時間 ms のあいだだけ組み立てを進める */
+  let want: { i: number; j: number; k: string; d: number }[] = [];
+  const wantAt = { x: Infinity, z: 0 };
   const step = (x: number, z: number, ms: number) => {
-    const want = ix.tiles.map(([i, j]) => ({ i, j, d: gap({ i, j }, x, z) })).filter((t) => t.d < REACH).sort((a, b) => a.d - b.d);
-    for (const s of [...slots.values()]) if (gap(s, x, z) > REACH + 110) drop(s);
+    // 並べ直しは、少し動くごとでよい
+    if (Math.hypot(x - wantAt.x, z - wantAt.z) > 6) {
+      [wantAt.x, wantAt.z] = [x, z];
+      want = around(x, z, REACH).map(([i, j]) => ({ i, j, k: key(i, j), d: gap({ i, j }, x, z) })).sort((a, b) => a.d - b.d);
+      for (const s of [...slots.values()]) if (gap(s, x, z) > REACH + 110) drop(s);
+    }
     for (const t of want) {
       if (busy >= 4) break;
-      const k = key(t.i, t.j);
-      let s = slots.get(k);
-      if (!s) slots.set(k, (s = { i: t.i, j: t.j, data: null, parts: null, grid: null, work: null, retry: 0, gone: false }));
+      let s = slots.get(t.k);
+      if (!s) slots.set(t.k, (s = { i: t.i, j: t.j, data: null, parts: null, grid: null, work: null, retry: 0, gone: false }));
       else if (s.data || !s.retry || performance.now() < s.retry) continue;
       s.retry = 0;
       void pull(s);
     }
     const end = performance.now() + ms;
     for (const t of want) {
-      const s = slots.get(key(t.i, t.j));
+      const s = slots.get(t.k);
       while (s?.work && performance.now() < end) {
         if (!s.work.next().done) continue;
         s.work = null;
         s.grid = new ColliderGrid(s.parts!.colliders);
         field.dirty = true;
+        postsAt.x = Infinity;
         if (s.parts!.lamps.length) lampsChanged = true;
       }
       if (performance.now() >= end) break;
     }
   };
-  const done = (x: number, z: number, r: number) => ix.tiles.every(([i, j]) => gap({ i, j }, x, z) > r || !!slots.get(key(i, j))?.grid);
+  const done = (x: number, z: number, r: number) => around(x, z, r).every(([i, j]) => !!slots.get(key(i, j))?.grid);
 
   const near: Collider[] = [];
   const all = <T,>(f: (p: TileParts) => T) => [...slots.values()].flatMap((s) => (s.grid ? [f(s.parts!)] : []));
   let sinceLamps = 0;
   const world: World = {
-    id: 'route', name: '足立〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: low ? 400 : 620, lamps,
+    id: 'route', name: '足立〜野田', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: FAR, lamps,
     map: routeMap(ix, src),
     ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
     grid: {
@@ -221,7 +255,8 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       floor = Math.hypot(eye.x - seen.x, eye.z - seen.z) > 40 ? y : Math.min(floor + (y - floor) * 0.02, y + BELOW / 2);
       [seen.x, seen.z] = [eye.x, eye.z];
       plain.position.set(eye.x, floor, eye.z);
-      field.update(eye, all<Tree[]>((p) => p.trees), all<Parked[]>((p) => p.cars));
+      showSignals(eye.x, eye.z);
+      field.update(eye, () => all<Tree[]>((p) => p.trees), () => all<Parked[]>((p) => p.cars));
     },
     update(dt) {
       sinceLamps += dt;

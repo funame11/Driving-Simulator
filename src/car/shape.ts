@@ -122,39 +122,83 @@ export class BodyFrame {
     return this.spec.height - 0.05 * ((s - m) / half) ** 2 * (b.style === 'box' || b.style === 'van' || this.truck ? 0.5 : 1);
   }
 
-  /** 車体下半分の表面までの距離（内側が負） */
-  lower(x: number, y: number, s: number) {
+  /** 前後位置 s だけ、高さ y だけで決まる値。網を作るときは同じ値を何度も使うので、覚えておく */
+  private bs = { s: NaN, plan: 0, top: 0, bump: 0, roof: 0, f: 0 };
+  private bh = { y: NaN, section: 0, nose: 0, tail: 0, cabin: 0, front: 0, rear: 0 };
+  private bf = { y: NaN, s: NaN, flare: 0 };
+  private atS(s: number) {
+    const c = this.bs;
+    if (c.s === s) return c;
     const b = this.spec.body;
-    const X = Math.abs(x);
-    const e = (X / this.hw) ** 2;
-    // タイヤのまわりのふくらみ
+    c.s = s;
+    c.plan = this.hw * this.plan(s);
+    c.top = this.top(s);
+    c.bump = s < b.cowlS ? clamp(s / 0.5, 0, 1) : 0;
+    c.roof = this.roofAt(s);
+    c.f = 0.02 * clamp(1 - (s - b.cowlS) / 0.8, 0, 1);
+    return c;
+  }
+  private atY(y: number) {
+    const c = this.bh;
+    if (c.y === y) return c;
+    c.y = y;
+    c.section = this.section(y);
+    c.nose = this.nose(y);
+    c.tail = this.tail(y);
+    c.cabin = this.cabinHalf(y);
+    c.front = this.screenF(y);
+    c.rear = this.screenR(y);
+    return c;
+  }
+  /** タイヤのまわりのふくらみ */
+  private flare(y: number, s: number) {
+    const c = this.bf;
+    if (c.y === y && c.s === s) return c.flare;
     let flare = 0;
     if (!this.truck) for (const a of [this.spec.frontOverhang, this.spec.frontOverhang + this.spec.wheelbase]) {
       const r = Math.hypot(s - a, y - this.spec.tireRadius) - this.arch;
       if (r < 0.16) flare = Math.max(flare, 1 - clamp(r / 0.16, 0, 1) ** 2 * (3 - 2 * clamp(r / 0.16, 0, 1)));
     }
-    const side = X - (this.hw * this.plan(s) - this.section(y) * (1 - flare * 0.8) - 0.006 + flare * 0.004);
+    [c.y, c.s] = [y, s];
+    return (c.flare = flare);
+  }
+
+  /** 車体下半分の表面までの距離（内側が負） */
+  lower(x: number, y: number, s: number) {
+    const b = this.spec.body;
+    const X = Math.abs(x);
+    const e = (X / this.hw) ** 2;
+    const S = this.atS(s);
+    const Y = this.atY(y);
+    const flare = this.flare(y, s);
+    const side = X - (S.plan - Y.section * (1 - flare * 0.8) - 0.006 + flare * 0.004);
     const crown = b.style === 'coupe' ? 0.03 : 0.05;
-    const over = y - (this.top(s) - crown * e + (s < b.cowlS ? 0.022 * Math.exp(-(((X / this.hw - 0.62) / 0.16) ** 2)) * clamp(s / 0.5, 0, 1) : 0));
+    const over = y - (S.top - crown * e + (S.bump ? 0.022 * Math.exp(-(((X / this.hw - 0.62) / 0.16) ** 2)) * S.bump : 0));
     const kf = this.truck ? 0.05 : b.style === 'box' ? 0.09 : b.style === 'van' ? 0.13 : 0.17;
-    const front = this.nose(y) + kf * e - s;
-    const rear = s - (this.end - this.tail(y) - (this.truck ? 0 : 0.08 * e));
+    const front = Y.nose + kf * e - s;
+    const rear = s - (this.end - Y.tail - (this.truck ? 0 : 0.08 * e));
     let d = smax(side, over, this.truck ? 0.05 : 0.11);
     d = smax(d, front, this.truck ? 0.13 : 0.2);
     d = smax(d, rear, this.truck ? 0.04 : 0.17);
     return smax(d, this.spec.clearance - y, 0.05);
   }
+  /** フロントガラスと後ろの窓の、傾きによる距離の縮み */
+  private slope: [number, number] | null = null;
   /** 窓まわりと屋根 */
   cabin(x: number, y: number, s: number) {
     const b = this.spec.body;
     const X = Math.abs(x);
     const e = (X / this.hw) ** 2;
-    const cf = (this.roof - b.cowlH) / Math.hypot(this.roof - b.cowlH, b.roofFrontS - b.cowlS);
-    const cr = (this.roof - b.rearBaseH) / Math.hypot(this.roof - b.rearBaseH, b.roofRearS - b.rearBaseS);
-    const side = (X - this.cabinHalf(y) + 0.02 * clamp(1 - (s - b.cowlS) / 0.8, 0, 1)) * 0.98;
-    const roof = y - (this.roofAt(s) - 0.045 * e);
-    const front = (this.screenF(y) + (this.truck ? 0.04 : 0.09) * e - s) * cf;
-    const rear = (s - this.screenR(y) + (this.truck ? 0 : 0.05) * e) * cr;
+    const [cf, cr] = (this.slope ??= [
+      (this.roof - b.cowlH) / Math.hypot(this.roof - b.cowlH, b.roofFrontS - b.cowlS),
+      (this.roof - b.rearBaseH) / Math.hypot(this.roof - b.rearBaseH, b.roofRearS - b.rearBaseS),
+    ]);
+    const S = this.atS(s);
+    const Y = this.atY(y);
+    const side = (X - Y.cabin + S.f) * 0.98;
+    const roof = y - (S.roof - 0.045 * e);
+    const front = (Y.front + (this.truck ? 0.04 : 0.09) * e - s) * cf;
+    const rear = (s - Y.rear + (this.truck ? 0 : 0.05) * e) * cr;
     let d = smax(side, roof, 0.13);
     d = smax(d, front, 0.11);
     d = smax(d, rear, 0.13);
@@ -191,12 +235,12 @@ function net(f: Field, lo: [number, number, number], hi: [number, number, number
   const out: Net = { pos: [], nor: [], quads: [] };
   const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
   const h = cell.reduce((a, c) => Math.max(a, c), 0);
+  const c = new Float64Array(8);
   for (let k = 0; k < ns; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     let mask = 0;
-    const c: number[] = [];
     for (let q = 0; q < 8; q++) {
       const d = v[id(i + (q & 1), j + ((q >> 1) & 1), k + (q >> 2))];
-      c.push(d);
+      c[q] = d;
       if (d < 0) mask |= 1 << q;
     }
     if (mask === 0 || mask === 255) continue;

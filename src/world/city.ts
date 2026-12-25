@@ -3,7 +3,7 @@ import { box, circle, ROAD, WALK, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { buildNetwork, type NetEdge, type NetNode } from '../traffic/network';
 import { SignalSystem } from '../traffic/signals';
-import { Builder, type P3 } from './builder';
+import { Builder, still, type P3 } from './builder';
 import { building, Kit, WHITE, YELLOW } from './kit';
 import { rng, type Materials } from './materials';
 import { CAR_COLORS, parkedCar, placeCars } from './props';
@@ -21,7 +21,7 @@ interface Block { x0: number; x1: number; z0: number; z1: number }
 
 /** 市街地：片側2車線の大通りと、住宅街の細い道 */
 export function buildCity(m: Materials): World {
-  const root = new Group();
+  const root = still(new Group());
   const b = new Builder(170);
   const k = new Kit(b, m);
   const colliders: Collider[] = [];

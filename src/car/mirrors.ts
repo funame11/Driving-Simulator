@@ -58,7 +58,7 @@ export class Mirrors {
   }
 
   /** 使っている視点だけを、順番に少しずつ更新する */
-  render(r: WebGLRenderer, scene: Scene, use: Record<ViewKey, boolean>, hide: Object3D[]) {
+  render(r: WebGLRenderer, scene: Scene, use: Record<ViewKey, boolean>, hide: Object3D[], eased = false) {
     const keys = (['left', 'right', 'room', 'back'] as const).filter((k) => use[k]);
     if (!keys.length) return;
     if (use.back) this.guide.update();
@@ -66,7 +66,7 @@ export class Mirrors {
     r.shadowMap.autoUpdate = false;
     for (const h of hide) h.visible = false;
     const first = keys.some((k) => !this.fresh[k]);
-    const n = first ? keys.length : Math.min(this.perFrame, keys.length);
+    const n = first ? keys.length : Math.min(eased ? 1 : this.perFrame, keys.length);
     for (let i = 0; i < n; i++) {
       const k = keys[this.turn++ % keys.length];
       r.setRenderTarget(this.target[k]);

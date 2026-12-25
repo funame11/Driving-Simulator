@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three';
 import { box, circle, type Collider } from '../physics/ground';
 import { CARS } from '../physics/specs';
-import { Builder, linear, type P3 } from './builder';
+import { Builder, linear, still, type P3 } from './builder';
 import { Kit, WHITE, YELLOW } from './kit';
 import { getQuality, rng, type Materials } from './materials';
 import { CAR_COLORS } from './props';
@@ -100,7 +100,7 @@ function place(o: Mesh, t: TileData) {
 export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   const { m } = P;
   const { root, colliders } = out;
-  const b = new Builder(128, [t.x0, t.z0]);
+  const b = new Builder(128, [t.x0, t.z0], 2400);
   const height = (x: number, z: number) => (x >= t.x0 && z >= t.z0 && x < t.x0 + t.size && z < t.z0 + t.size ? t.height(x, z) : P.height(x, z));
   /** 建物や塀や木を置く高さ */
   const k = new Kit(b, m, height);
@@ -629,23 +629,37 @@ function* fences(t: TileData, k: Kit, colliders: Collider[]) {
   }
 }
 
-/** 信号機は、遠くからも見えるので、はじめに全部作っておく */
+/** 信号機の柱をまとめる升目の大きさ [m] */
+export const SIGNAL_CELL = 192;
+
+/** 信号機は、遠くからも見えるので、はじめに全部作っておく。升目ごとに1つにまとめ、遠い升目は描かずに済むようにする */
 export function routeSignals(P: Plan, signals: SignalSystem, root: Group, poles: [number, number, number, number, number][]) {
   const out: Collider[] = [];
+  const cells = new Map<string, { b: Builder; x: number; z: number; root: Group }>();
   for (const [ei, end, x, z] of poles) {
     const e = P.ix.edges[ei];
     const a = P.approaches.find((q) => q.edge === e && q.end === end);
     if (!a || a.group < 0) continue;
-    const b = new Builder(160, [Math.round(x), Math.round(z)]);
+    const [i, j] = [Math.floor(x / SIGNAL_CELL), Math.floor(z / SIGNAL_CELL)];
+    const key = `${i},${j}`;
+    let c = cells.get(key);
+    if (!c) {
+      const [cx, cz] = [(i + 0.5) * SIGNAL_CELL, (j + 0.5) * SIGNAL_CELL];
+      cells.set(key, (c = { b: new Builder(1e6, [cx, cz]), x: cx, z: cz, root: new Group() }));
+    }
     const q = along(e, a.s);
     const h = P.ix.nodes[a.node].h + CURB - 0.05;
     // 腕は、進入してくる車線の上まで伸ばす
     const lat = ((x - q.x) * q.lx + (z - q.z) * q.lz) * (a.end ? 1 : -1);
     const lane = profile(e, a.s, q.car);
     const arm = Math.max(2.4, Math.min(6.5, lat - lane.half + lane.lane * 0.9));
-    signalPole(new Kit(b, P.m, () => h), signals, x, z, a.yaw, arm, a.group);
+    signalPole(new Kit(c.b, P.m, () => h), signals, x, z, a.yaw, arm, a.group);
     out.push(circle(x, z, 0.14, '信号機の柱'));
-    b.finish(root);
   }
-  return out;
+  for (const c of cells.values()) {
+    c.b.finish(c.root);
+    still(c.root);
+    root.add(c.root);
+  }
+  return { poles: out, cells: [...cells.values()].map(({ x, z, root }) => ({ x, z, root })) };
 }

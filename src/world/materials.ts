@@ -3,6 +3,7 @@ import {
   type Side, type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { photo } from '../assets';
+import { SignSheet } from './sign-sheet';
 
 export type Quality = 'low' | 'mid' | 'high';
 
@@ -78,6 +79,10 @@ export function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingCon
   c.width = w;
   c.height = h;
   draw(c.getContext('2d')!);
+  return drawn(c, repeat);
+}
+
+function drawn(c: HTMLCanvasElement, repeat = false) {
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace;
   t.anisotropy = 8;
@@ -529,20 +534,28 @@ export class Materials {
   sign(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
     let m = this.signs.get(key);
     if (!m) {
-      const map = once(canvasTexture(w, h, (g) => draw(g, w, h)));
-      const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
-      x.emissiveIntensity = 0.12 + this.night * 0.35;
-      x.userData.sign = true;
-      // 裏から見たら、文字のない灰色の板にする
-      x.onBeforeCompile = (sh) => {
-        sh.fragmentShader = sh.fragmentShader
-          .replace('#include <map_fragment>', '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.32, 0.33, 0.34);')
-          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (!gl_FrontFacing) totalEmissiveRadiance = vec3(0.0);');
-      };
-      m = this.own(x);
+      m = this.streamed ? this.board(canvasTexture(w, h, (g) => draw(g, w, h))) : this.sheet.add(w, h, draw);
       this.signs.set(key, m);
     }
     return m;
+  }
+
+  /** 走りながら街を足していく場所。看板の絵を先にまとめておけないので、1枚ずつの材質にする */
+  streamed = false;
+  private sheet = new SignSheet((c) => this.board(drawn(c)));
+
+  private board(map: CanvasTexture) {
+    once(map);
+    const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
+    x.emissiveIntensity = 0.12 + this.night * 0.35;
+    x.userData.sign = true;
+    // 裏から見たら、文字のない灰色の板にする
+    x.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <map_fragment>', '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.32, 0.33, 0.34);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (!gl_FrontFacing) totalEmissiveRadiance = vec3(0.0);');
+    };
+    return this.own(x);
   }
 
   /** 航空写真を色のもとにした地面。近くでは、草か土かに合わせて細かい模様を足す */

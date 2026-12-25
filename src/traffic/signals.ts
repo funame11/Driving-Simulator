@@ -13,7 +13,9 @@ export class SignalSystem {
   private offsets: number[] = [];
   private heads: { group: number; lamp: Light; m: Matrix4 }[] = [];
   private mesh: InstancedMesh | null = null;
-  private shown = '';
+  /** 描いている灯火。広い街では、まわりの分だけにする */
+  private lit: { group: number; lamp: Light; m: Matrix4 }[] = [];
+  private shown = new Uint8Array(0);
 
   addJunction(offset = 0) {
     this.offsets.push(offset);
@@ -44,14 +46,25 @@ export class SignalSystem {
 
   buildMesh() {
     this.mesh = new InstancedMesh(new CircleGeometry(0.15, 14), new MeshBasicMaterial({ toneMapped: false }), Math.max(1, this.heads.length));
-    this.heads.forEach((h, i) => {
-      this.mesh!.setMatrixAt(i, h.m);
-      this.mesh!.setColorAt(i, OFF.g);
-    });
-    this.mesh.count = this.heads.length;
+    this.mesh.setColorAt(0, OFF.g);
     this.mesh.frustumCulled = false;
-    this.paint();
+    this.show(this.heads);
     return this.mesh;
+  }
+
+  /** (x, z) から r [m] までの灯火だけを描く */
+  focus(x: number, z: number, r: number) {
+    this.show(this.heads.filter(({ m: { elements: e } }) => (e[12] - x) ** 2 + (e[14] - z) ** 2 < r * r));
+  }
+
+  private show(list: typeof this.heads) {
+    const { mesh } = this;
+    if (!mesh) return;
+    this.lit = list;
+    list.forEach((h, i) => mesh.setMatrixAt(i, h.m));
+    mesh.count = list.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    this.paint(true);
   }
 
   update(dt: number) {
@@ -59,15 +72,23 @@ export class SignalSystem {
     this.paint();
   }
 
-  private paint() {
+  private paint(force = false) {
     if (!this.mesh) return;
-    const key = this.offsets.map((_, i) => this.state(i * 2) + this.state(i * 2 + 1)).join('');
-    if (key === this.shown) return;
-    this.shown = key;
-    this.heads.forEach((h, i) => this.mesh!.setColorAt(i, (this.state(h.group) === h.lamp ? ON : OFF)[h.lamp]));
+    const n = this.offsets.length * 2;
+    if (this.shown.length !== n) this.shown = new Uint8Array(n);
+    let changed = force;
+    for (let g = 0; g < n; g++) {
+      const c = CODE[this.state(g)];
+      if (this.shown[g] === c) continue;
+      this.shown[g] = c;
+      changed = true;
+    }
+    if (!changed) return;
+    this.lit.forEach((h, i) => this.mesh!.setColorAt(i, (this.state(h.group) === h.lamp ? ON : OFF)[h.lamp]));
     this.mesh.instanceColor!.needsUpdate = true;
   }
 }
 
+const CODE = { g: 1, y: 2, r: 3 };
 const ON = { g: new Color(0x18e0a0), y: new Color(0xffb400), r: new Color(0xff2a1c) };
 const OFF = { g: new Color(0x12302b), y: new Color(0x3a2c10), r: new Color(0x3a1310) };
