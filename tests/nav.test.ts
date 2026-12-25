@@ -4,17 +4,18 @@ import { crossings, onRoad, pinAt } from '../src/nav/town';
 import { distance, Navigator, sideOf, type News } from '../src/nav/navigator';
 import { buildCity } from '../src/world/city';
 import { buildGinza } from '../src/world/ginza';
-import { ginzaBytes, parseGinza } from '../src/world/ginza-data';
+import { parseGinza } from '../src/world/ginza-data';
 import { Materials } from '../src/world/materials';
 import { buildRoute } from '../src/world/route';
 import { parseIndex } from '../src/world/route-data';
 import type { World } from '../src/world/types';
+import { ginzaBytes } from './ginza-kit';
 import { source } from './route-kit';
 
 const worlds: Record<string, World> = {};
 beforeAll(async () => {
   worlds.city = buildCity(new Materials());
-  worlds.ginza = buildGinza(new Materials(), await parseGinza(ginzaBytes()));
+  worlds.ginza = buildGinza(new Materials(), await parseGinza(ginzaBytes));
   worlds.route = await buildRoute(new Materials(), source);
 }, 60000);
 

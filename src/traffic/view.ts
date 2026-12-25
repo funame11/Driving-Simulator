@@ -4,11 +4,11 @@ import { carLamps } from '../car/shape';
 import type { Ground } from '../physics/ground';
 import { CARS } from '../physics/specs';
 import { canvasTexture } from '../world/materials';
+import { still } from '../world/builder';
 import { additive } from '../world/env';
 import { CAR_COLORS } from '../world/props';
 import type { TrafficSim } from './sim';
 
-const ZERO = new Matrix4().makeScale(0, 0, 0);
 const up = new Vector3();
 const f = new Vector3();
 const r = new Vector3();
@@ -17,7 +17,7 @@ const P = new Vector3();
 
 /** 他の車をまとめて描く */
 export class TrafficView {
-  readonly group = new Group();
+  readonly group = still(new Group());
   private sets = new Map<number, { cars: number[]; fleet: Fleet; type: number; brake: InstancedMesh; left: InstancedMesh; right: InstancedMesh; head: InstancedMesh }>();
   private pool: InstancedMesh;
   private mats: Material[] = [];
@@ -73,6 +73,7 @@ export class TrafficView {
     this.pool.visible = night > 0.6;
     for (const s of this.sets.values()) {
       s.fleet.begin();
+      s.brake.count = s.left.count = s.right.count = s.head.count = 0;
       s.cars.forEach((ci, i) => {
         const c = this.sim.cars[ci];
         const h = c.wheelbase / 2;
@@ -86,17 +87,20 @@ export class TrafficView {
         M.makeBasis(r, up, P.copy(f).negate());
         M.setPosition(c.x, (a + b) / 2, c.z);
         s.fleet.add(M, CAR_COLORS[(i * 7 + s.type * 3) % CAR_COLORS.length], (c.x - eye.x) ** 2 + (c.z - eye.z) ** 2);
-        s.brake.setMatrixAt(i, c.braking ? M : ZERO);
+        if (c.braking) s.brake.setMatrixAt(s.brake.count++, M);
         const hz = c.halted > 0;
-        s.left.setMatrixAt(i, blink && (hz || c.blinker < 0) ? M : ZERO);
-        s.right.setMatrixAt(i, blink && (hz || c.blinker > 0) ? M : ZERO);
-        s.head.setMatrixAt(i, lights ? M : ZERO);
+        if (blink && (hz || c.blinker < 0)) s.left.setMatrixAt(s.left.count++, M);
+        if (blink && (hz || c.blinker > 0)) s.right.setMatrixAt(s.right.count++, M);
+        if (lights) s.head.setMatrixAt(s.head.count++, M);
         if (this.pool.visible) this.pool.setMatrixAt(ci, M);
       });
       s.fleet.end();
-      for (const m of [s.brake, s.left, s.right, s.head]) m.instanceMatrix.needsUpdate = true;
+      for (const m of [s.brake, s.left, s.right, s.head]) {
+        m.visible = m.count > 0;
+        if (m.visible) m.instanceMatrix.needsUpdate = true;
+      }
     }
-    this.pool.instanceMatrix.needsUpdate = true;
+    if (this.pool.visible) this.pool.instanceMatrix.needsUpdate = true;
   }
 
   dispose() {

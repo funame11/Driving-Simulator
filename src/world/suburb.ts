@@ -1,7 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { box, circle, GRASS, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
-import { Builder, type P3 } from './builder';
+import { Builder, still, type P3 } from './builder';
 import { homestead } from './buildings';
 import { building, Kit, WHITE, YELLOW } from './kit';
 import { getQuality, rng, type Materials } from './materials';
@@ -243,7 +243,7 @@ const SR = 400; // カーブの半径
 
 /** 郊外と高速道路：環状の高速道路、入口・出口ランプ、丘を越える峠道 */
 export function buildSuburb(m: Materials): World {
-  const root = new Group();
+  const root = still(new Group());
   const b = new Builder(200);
   const colliders: Collider[] = [];
   const lamps: [number, number, number][] = [];

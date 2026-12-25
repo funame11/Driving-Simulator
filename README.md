@@ -12,6 +12,7 @@ Node.js 22 以降が必要です。
 npm install
 npm run dev      # 開発用サーバー。表示されたアドレスをブラウザで開く
 npm run build    # dist/index.html を1ファイルで出力（サーバーなしで開ける）
+npm run build:web # 公開サイト用。画像やデータを分けて、早く読み込めるようにして出力
 npm test         # 車の動き・道路・他の車・操作のテスト
 ```
 

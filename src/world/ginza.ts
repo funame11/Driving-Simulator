@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Group, Mesh, type Material } from 'thr
 import { box, circle, ROAD, WALK, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { SignalSystem } from '../traffic/signals';
-import { Builder, linear, type P3 } from './builder';
+import { Builder, linear, still, type P3 } from './builder';
 import type { GinzaData } from './ginza-data';
 import { cityWalls } from './ginza-walls';
 import { storefronts, type Base } from './ginza-fronts';
@@ -35,7 +35,7 @@ const COVERS: { a: [XZ, XZ]; b: [XZ, XZ]; walls: boolean }[] = [
 
 /** 銀座四丁目のまわり。道路・建物の形と写真は国土交通省 PLATEAU、一方通行と信号は OpenStreetMap */
 export function buildGinza(m: Materials, data: GinzaData): World {
-  const root = new Group();
+  const root = still(new Group());
   const b = new Builder(150);
   const colliders: Collider[] = [];
   const lamps: P3[] = [];

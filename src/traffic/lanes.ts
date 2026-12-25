@@ -154,7 +154,7 @@ export class LaneNet {
     for (const list of by.values()) {
       const paths = list.map((l) => {
         const p = dense(l);
-        const [x, z] = [p.map((q) => q[0]), p.map((q) => q[1])];
+        const { x, z } = p;
         return { l, p, x0: Math.min(...x), x1: Math.max(...x), z0: Math.min(...z), z1: Math.max(...z) };
       });
       for (const A of paths) for (const B of paths) {
@@ -162,9 +162,15 @@ export class LaneNet {
         if (a === b || a.prev[0] === b.prev[0]) continue;
         if (A.x0 - B.x1 > R || B.x0 - A.x1 > R || A.z0 - B.z1 > R || B.z0 - A.z1 > R) continue;
         let hit: Conflict | null = null;
-        for (const [ax, az, as] of A.p) for (let k = 0; k < B.p.length;) {
-          const [bx, bz, bs] = B.p[k];
-          const d = Math.hypot(ax - bx, az - bz);
+        const [P, Q] = [A.p, B.p];
+        const n = Q.s.length;
+        for (let u = 0; u < P.s.length; u++) for (let k = 0; k < n;) {
+          const as = P.s[u];
+          const bs = Q.s[k];
+          const dx = P.x[u] - Q.x[k];
+          const dz = P.z[u] - Q.z[k];
+          // Math.hypot は遅いので使わない
+          const d = Math.sqrt(dx * dx + dz * dz);
           if (d < R) {
             // 自分の側は最初に近づく点、相手の側は近づきはじめと、通り抜けたと言える点（最後に近づく点）
             hit ??= { lane: b.id, s: as, so: bs, si: bs };
@@ -172,7 +178,7 @@ export class LaneNet {
             hit.si = Math.min(hit.si, bs);
           }
           // 離れているあいだは、届くはずのない点を飛ばす
-          for (k++; k < B.p.length && B.p[k][2] - bs < d - R - 0.01; k++);
+          for (k++; k < n && Q.s[k] - bs < d - R - 0.01; k++);
         }
         if (hit) a.conflicts.push(hit);
       }
@@ -228,14 +234,17 @@ const norm = (x: number, z: number): [number, number] => {
   const l = Math.hypot(x, z) || 1;
   return [x / l, z / l];
 };
-function dense(l: Lane): [number, number, number][] {
-  const out: [number, number, number][] = [];
+/** 経路の上の、細かく等間隔な点 */
+function dense(l: Lane) {
+  const n = Math.floor(l.len / 0.8) + 2;
+  const out = { x: new Float64Array(n), z: new Float64Array(n), s: new Float64Array(n) };
+  let i = 0;
   const p = { x: 0, z: 0 };
   for (let s = 0; s <= l.len; s += 0.8) {
     pointAt(l, s, p);
-    out.push([p.x, p.z, s]);
+    [out.x[i], out.z[i], out.s[i++]] = [p.x, p.z, s];
   }
-  return out;
+  return { x: out.x.subarray(0, i), z: out.z.subarray(0, i), s: out.s.subarray(0, i) };
 }
 
 export function pointAt(l: Lane, s: number, out: { x: number; z: number }) {

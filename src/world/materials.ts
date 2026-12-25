@@ -3,6 +3,17 @@ import {
   type Side, type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { photo } from '../assets';
+import { SignSheet } from './sign-sheet';
+
+// 消えているライトや、光の届かない所の計算を飛ばす。前照灯を消していても、重くならない
+ShaderChunk.lights_pars_begin = ShaderChunk.lights_pars_begin.replace(/(void getSpotLightInfo\([^)]*\) \{)/, `$1
+		if ( spotLight.color == vec3( 0.0 ) ) {
+			light.direction = vec3( 0.0, 1.0, 0.0 );
+			light.color = vec3( 0.0 );
+			light.visible = false;
+			return;
+		}`);
+ShaderChunk.lights_fragment_begin = ShaderChunk.lights_fragment_begin.replace(/(getSpotLightInfo\([\s\S]*?)(RE_Direct\( directLight,)/, '$1if ( directLight.visible ) $2');
 
 export type Quality = 'low' | 'mid' | 'high';
 
@@ -78,6 +89,10 @@ export function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingCon
   c.width = w;
   c.height = h;
   draw(c.getContext('2d')!);
+  return drawn(c, repeat);
+}
+
+function drawn(c: HTMLCanvasElement, repeat = false) {
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace;
   t.anisotropy = 8;
@@ -529,20 +544,28 @@ export class Materials {
   sign(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
     let m = this.signs.get(key);
     if (!m) {
-      const map = once(canvasTexture(w, h, (g) => draw(g, w, h)));
-      const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
-      x.emissiveIntensity = 0.12 + this.night * 0.35;
-      x.userData.sign = true;
-      // 裏から見たら、文字のない灰色の板にする
-      x.onBeforeCompile = (sh) => {
-        sh.fragmentShader = sh.fragmentShader
-          .replace('#include <map_fragment>', '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.32, 0.33, 0.34);')
-          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (!gl_FrontFacing) totalEmissiveRadiance = vec3(0.0);');
-      };
-      m = this.own(x);
+      m = this.streamed ? this.board(canvasTexture(w, h, (g) => draw(g, w, h))) : this.sheet.add(w, h, draw);
       this.signs.set(key, m);
     }
     return m;
+  }
+
+  /** 走りながら街を足していく場所。看板の絵を先にまとめておけないので、1枚ずつの材質にする */
+  streamed = false;
+  private sheet = new SignSheet((c) => this.board(drawn(c)));
+
+  private board(map: CanvasTexture) {
+    once(map);
+    const x = mat({ map, alphaTest: 0.5, side: DoubleSide, emissive: 0xffffff, emissiveMap: map, rough: 0.6 });
+    x.emissiveIntensity = 0.12 + this.night * 0.35;
+    x.userData.sign = true;
+    // 裏から見たら、文字のない灰色の板にする
+    x.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <map_fragment>', '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.32, 0.33, 0.34);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (!gl_FrontFacing) totalEmissiveRadiance = vec3(0.0);');
+    };
+    return this.own(x);
   }
 
   /** 航空写真を色のもとにした地面。近くでは、草か土かに合わせて細かい模様を足す */
@@ -587,6 +610,17 @@ export class Materials {
     m.customProgramCacheKey = () => `${src.customProgramCacheKey()}|near`;
     this.nears.set(src, m);
     return this.own(m);
+  }
+
+  /** 写真のある建物に使う材質の見本。先にシェーダーを用意しておくために使う */
+  wallSamples(): Material[] {
+    const { near } = this;
+    const blank = canvasTexture(4, 4, () => {});
+    const list: Material[] = [near.solid, near.metal, near.wall, near.glass, near.roof, this.own(this.photoWall(blank))];
+    const [facade] = this.facades.values();
+    const sign = [...this.signs].find(([k]) => !k.startsWith('d:'))?.[1];
+    for (const m of [facade, sign]) if (m) list.push(this.fading(m as Lit));
+    return list;
   }
 
   land(photoMap: Texture) {

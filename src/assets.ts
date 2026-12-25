@@ -1,7 +1,7 @@
 import { NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture } from 'three';
 
-// 写真から作った素材（すべて CC0。出典は README）。ビルドすると HTML の中に埋め込まれる。
-const urls = import.meta.glob('./assets/*.webp', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
+// 写真から作った素材（すべて CC0。出典は README）。1ファイルのビルドでは HTML の中に埋め込まれ、公開サイトでは別のファイルになる。
+const urls = import.meta.glob('./assets/*.webp', { eager: true, import: 'default' }) as Record<string, string>;
 const images = new Map<string, HTMLImageElement>();
 
 export async function imageFrom(url: string) {

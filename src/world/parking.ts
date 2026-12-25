@@ -1,7 +1,7 @@
 import { Group } from 'three';
 import { box, circle, GRASS, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
-import { Builder, type P3 } from './builder';
+import { Builder, still, type P3 } from './builder';
 import { market } from './buildings';
 import { building, Kit, WHITE } from './kit';
 import { rng, type Materials } from './materials';
@@ -13,7 +13,7 @@ const CURB = 0.13;
 
 /** 駐車場：前向き・バック駐車の列、斜めの列、縦列駐車、柱のある屋根下の列 */
 export function buildParking(m: Materials): World {
-  const root = new Group();
+  const root = still(new Group());
   const b = new Builder(80);
   const k = new Kit(b, m);
   const colliders: Collider[] = [];
