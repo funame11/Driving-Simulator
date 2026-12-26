@@ -165,11 +165,12 @@ button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-v
 [data-device="touch"] .low, [data-device="touch"] .corner { display: contents; }
 [data-device="touch"] .low > *, [data-device="touch"] .corner > * { position: absolute; margin: 0; padding: 0; border: 0; }
 .wheel { left: calc(10px + var(--l)); bottom: calc(10px + var(--b)); width: var(--d); height: var(--d); border-radius: 50%; }
-.wheel svg { width: 100%; height: 100%; opacity: .95; filter: drop-shadow(0 1px 1px rgb(255 255 255 / .35)); }
+/* 回すたびに影ごと描き直さず、できた絵を回すだけにする */
+.wheel svg { width: 100%; height: 100%; opacity: .95; filter: drop-shadow(0 1px 1px rgb(255 255 255 / .35)); will-change: transform; }
 .pedals { right: calc(12px + var(--r)); bottom: calc(10px + var(--b)); display: flex; align-items: flex-end; gap: 8px; width: 172px; }
 .pedal { position: relative; flex: 72; min-width: 0; height: min(44vh, 190px); border-radius: 14px; background: rgb(21 24 27 / .86); border: 2px solid #8a959c; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .pedal.brake { flex-grow: 92; }
-.pedal i { position: absolute; inset: 0; transform-origin: bottom; transform: scaleY(0); background: #1f6fb8; }
+.pedal i { position: absolute; inset: 0; transform-origin: bottom; transform: scaleY(0); background: #1f6fb8; will-change: transform; }
 .pedal.brake i { background: #b8402f; }
 .pedal span { position: relative; }
 .pedal.on { border-color: #fff; }

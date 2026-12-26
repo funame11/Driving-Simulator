@@ -3,11 +3,11 @@ import {
   SRGBColorSpace, TorusGeometry, Vector3, type Material, type MeshStandardMaterial, type Object3D, type Texture,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarSpec } from '../physics/specs';
 import { Builder, type P3 } from '../world/builder';
 import { photo } from '../assets';
-import { canvasTexture, getQuality, mat, rng } from '../world/materials';
+import { canvasTexture, getQuality, HAND, mat, rng } from '../world/materials';
 import { ATLAS, SWATCH } from './skin';
 import { Cluster } from './cluster';
 import { LAYER } from './layers';
@@ -204,7 +204,7 @@ export class Interior {
     const c = document.createElement('canvas');
     c.width = 384;
     c.height = 224;
-    this.idleCtx = c.getContext('2d')!;
+    this.idleCtx = c.getContext('2d', { willReadFrequently: HAND })!;
     this.idleScreen = new CanvasTexture(c);
     this.idleScreen.colorSpace = SRGBColorSpace;
     this.screen = this.add(new Mesh(new PlaneGeometry(0.235, 0.137), this.own(new MeshBasicMaterial({ map: this.idleScreen, toneMapped: false }))));
@@ -286,6 +286,8 @@ export class Interior {
     put(new TorusGeometry(0.017, 0.0024, 8, 32).scale(1.35, 0.9, 1), chrome, 0, 0.006, 0.0165);
     put(new BoxGeometry(0.03, 0.0035, 0.003), chrome, 0, 0.006, 0.0165);
     // 左右の腕：上下2本の間に、ボタンの付いた台
+    const plate = this.own(mat({ color: 0x101113, rough: 0.25 }));
+    const icon = this.own(mat({ color: 0xc9cdd0, rough: 0.6 }));
     for (const d of [-1, 1]) {
       const arm = new Shape();
       arm.moveTo(d * 0.06, 0.036);
@@ -295,9 +297,8 @@ export class Interior {
       arm.closePath();
       put(toCreasedNormals(new ExtrudeGeometry(arm, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 3, curveSegments: 10 }), 0.6), spokeM, 0, 0, -0.016);
       put(new RoundedBoxGeometry(0.062, 0.004, 0.008, 2, 0.0018), chrome, d * 0.128, -0.0215, -0.001, d * 0.1);
-      put(new RoundedBoxGeometry(0.052, 0.034, 0.008, 3, 0.0038), this.own(mat({ color: 0x101113, rough: 0.25 })), d * 0.121, 0.006, 0.001);
+      put(new RoundedBoxGeometry(0.052, 0.034, 0.008, 3, 0.0038), plate, d * 0.121, 0.006, 0.001);
       put(new CylinderGeometry(0.0115, 0.0115, 0.006, 22).rotateX(Math.PI / 2), rimM, d * 0.121, 0.006, 0.005);
-      const icon = this.own(mat({ color: 0xc9cdd0, rough: 0.6 }));
       for (const [ix, iy] of [[-0.018, 0], [0.018, 0], [0, 0.012], [0, -0.012]]) put(new BoxGeometry(iy ? 0.005 : 0.0018, iy ? 0.0014 : 0.005, 0.001), icon, d * 0.121 + ix, 0.006 + iy, 0.0056);
     }
     // 下の腕
@@ -305,6 +306,15 @@ export class Interior {
     put(new RoundedBoxGeometry(0.03, 0.07, 0.006, 2, 0.0025), chrome, 0, -(R / 2 + 0.024), -0.008);
     // 真上の目印（ハンドルが今どの向きか分かるように）
     put(new TorusGeometry(R, 0.0164, 14, 8, 0.075), this.own(mat({ color: 0xb23a2b, rough: 0.7 })), 0, 0, 0, Math.PI / 2 - 0.0375).scale.z = 1.1;
+    // ハンドルの中の部品は互いに動かないので、材質ごとに1つにまとめて、描く回数を減らす
+    const byMat = new Map<Material, BufferGeometry[]>();
+    for (const o of [...this.wheel.children] as Mesh<BufferGeometry, Material>[]) {
+      o.updateMatrix();
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+      byMat.set(o.material, [...(byMat.get(o.material) ?? []), g.applyMatrix4(o.matrix)]);
+    }
+    this.wheel.clear();
+    for (const [m, list] of byMat) this.wheel.add(new Mesh(mergeGeometries(list)!, m));
     const column = new Group();
     column.position.set(eye.x, eye.y - 0.288, eye.z - 0.44);
     column.rotation.x = truck ? -0.85 : -0.42;
