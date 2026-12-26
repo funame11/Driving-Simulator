@@ -2,6 +2,7 @@ import type { Material } from 'three';
 import type { P3 } from './builder';
 import type { Kit } from './kit';
 import { getQuality, rng } from './materials';
+import { pitched, riseOf, type Top } from './roof-shape';
 
 export interface BuildingOptions {
   /** 1階を店にする [店名, 地の色, 文字の色] */
@@ -16,6 +17,8 @@ export interface BuildingOptions {
   home?: boolean;
   /** 1階の作りを、場所ごとに決める */
   floor?: (f: Face, w: number, h: number) => void;
+  /** 屋根の形。あれば、家の正面の作りも変える */
+  top?: Top;
   /** 横の壁に、階の境目の筋と小窓を足す */
   relief?: boolean;
   /** 大通りに向いた、横の壁（1 右、3 左） */
@@ -474,72 +477,94 @@ export function house(k: Kit, x: number, z: number, w: number, d: number, rot: n
   // 屋根
   const hip = r() < 0.5;
   const shed = !old && !hip && r() < 0.35;
-  const e = 0.5;
-  const hw = bw / 2 + e;
-  const hd = bd / 2 + e;
-  const slope = old ? 0.46 : 0.36;
+  const top: Top = o.top ?? { kind: hip ? 'hip' : shed ? 'shed' : 'gable', rise: 0, eave: 0, ridge: 0, high: 2, real: false, frame: 1, step: null };
   const roofC = o.roof ?? (old ? pick(r, [0x9a9ea3, 0x8b8f96, 0xa66a50]) : pick(r, [0x55585c, 0x6b5a50, 0x4a4f58, 0x6f7072]));
-  const c = Math.cos(rot);
-  const s = Math.sin(rot);
-  const at = (lx: number, ly: number, lz: number): P3 => [cx + lx * c + lz * s, y + H + ly, cz - lx * s + lz * c];
-  const face = (p: [number, number, number][]) => {
-    // 斜面に沿って瓦を並べる
-    const a = p[0];
-    const b = p[1];
-    const ux = b[0] - a[0];
-    const uz = b[2] - a[2];
-    const l = Math.hypot(ux, uz);
-    k.b.poly(k.m.roof, p.map((q) => at(...q)), {
-      color: roofC, cast: true,
-      uvs: p.map((q) => {
-        const du = ((q[0] - a[0]) * ux + (q[2] - a[2]) * uz) / l;
-        const flat = Math.abs(((q[0] - a[0]) * uz - (q[2] - a[2]) * ux) / l);
-        return [du / 3.4, Math.hypot(flat, q[1] - a[1]) / 3.4] as [number, number];
-      }),
-    });
-  };
-  if (shed) {
-    const rh = hd * 2 * 0.2;
-    face([[-hw, 0, hd], [hw, 0, hd], [hw, rh, -hd], [-hw, rh, -hd]]);
-    for (const q of [-1, 1]) k.b.poly(M, q > 0 ? [at(bw / 2, 0, bd / 2), at(bw / 2, 0, -bd / 2), at(bw / 2, rh * 0.86, -bd / 2)] : [at(-bw / 2, 0, -bd / 2), at(-bw / 2, 0, bd / 2), at(-bw / 2, rh * 0.86, -bd / 2)], { color, cast: true, uvs: [[0, 0], [2, 0], [2, 0.5]] });
-    k.b.poly(M, [at(bw / 2, 0, -bd / 2), at(-bw / 2, 0, -bd / 2), at(-bw / 2, rh * 0.86, -bd / 2), at(bw / 2, rh * 0.86, -bd / 2)], { color, cast: true, uvs: [[0, 0], [3, 0], [3, 0.5], [0, 0.5]] });
-    k.b.poly(k.m.solid, [at(-hw, rh, -hd), at(hw, rh, -hd), at(hw, 0, hd), at(-hw, 0, hd)], { color: 0xcfcbc0 });
-  } else {
-    const rh = hd * slope;
-    const ridge = hip ? Math.max(0.3, hw - hd) : hw;
-    face([[-hw, 0, hd], [hw, 0, hd], [ridge, rh, 0], [-ridge, rh, 0]]);
-    face([[hw, 0, -hd], [-hw, 0, -hd], [-ridge, rh, 0], [ridge, rh, 0]]);
-    if (hip) {
-      face([[hw, 0, hd], [hw, 0, -hd], [ridge, rh, 0]]);
-      face([[-hw, 0, -hd], [-hw, 0, hd], [-ridge, rh, 0]]);
-    } else for (const q of [-1, 1]) {
-      const gx = (q * bw) / 2;
-      const gh = (bd / 2) * slope;
-      const o2 = e * slope;
-      k.b.poly(M, q > 0 ? [at(gx, 0, bd / 2), at(gx, 0, -bd / 2), at(gx, gh + o2, 0)] : [at(gx, 0, -bd / 2), at(gx, 0, bd / 2), at(gx, gh + o2, 0)], { color, cast: true, uvs: [[0, 0], [bd / per, 0], [bd / per / 2, gh / per]] });
-      for (const t of [-1, 1]) k.b.beam(k.m.solid, at(q * hw, -0.04, t * hd), at(q * hw, rh - 0.04, 0), 0.16, dim(accent, 1.05));
-    }
-    k.b.beam(k.m.solid, at(-ridge, rh + 0.03, 0), at(ridge, rh + 0.03, 0), 0.2, dim(roofC, 0.8));
-    // 軒の裏
-    k.b.poly(k.m.solid, [at(-hw, -0.02, -hd), at(hw, -0.02, -hd), at(hw, -0.02, hd), at(-hw, -0.02, hd)], { color: 0xd2cec3 });
-  }
-  for (const t of [-1, 1]) k.b.beam(k.m.metal, at(-hw, -0.03, t * (hd + 0.03)), at(hw, -0.03, t * (hd + 0.03)), 0.12, old ? 0x5d564e : 0x4b4b4c);
-  // 正面：玄関と、掃き出し窓、二階のベランダ
-  const side = r() < 0.5 ? -1 : 1;
-  const pw = bw * 0.46;
-  const pu = side * (bw / 2 - pw / 2);
+  if (top.kind === 'flat') roofTop(k, cx, y + H, cz, bw, bd, rot, dim(color, 0.95), false, r, false);
+  else pitched(k, cx, y + H, cz, bw, bd, rot, {
+    kind: top.kind, ridge: top.ridge, high: top.high, rise: riseOf(top, bw, bd, old ? 0.46 : 0.36), eave: top.kind === 'shed' ? 0.35 : 0.5, color: roofC, mat: k.m.roof,
+    wall: M, wallColor: color, wallUv: (u, v) => [u / per, (H + v) / per], trim: old ? 0x5d564e : dim(accent, 1.05), low: getQuality() === 'low',
+  });
   const F = f.front;
-  F.box(M, pu, 2.75, pw, 1.15, 0.1, accent, back - 0.12);
-  F.box(k.m.solid, pu, 2.6, pw, 0.2, back, dim(accent, 0.95));
-  for (const q of [-1, 1]) F.box(M, pu + (q * (pw - 0.1)) / 2, 2.75, 0.1, 1.15, back - 0.1, accent);
-  F.box(k.m.metal, pu, 3.9, pw + 0.04, 0.05, 0.16, 0xc3c6c6, back - 0.15, false);
-  F.box(k.m.solid, pu + side * (pw / 2 - 0.09), 0, 0.16, 2.6, 0.16, accent, back - 0.2);
-  F.quad(open, pu, 0.16, 1.15, 2.2, 0.03, OPEN(7));
-  F.box(k.m.concrete, pu, 0, 2, 0.16, back - 0.1, 0xb5b1a6, 0, false);
-  F.quad(open, pu, 2.85, 1.75, 2, 0.03, OPEN(4));
-  F.quad(open, -side * (bw / 2 - bw * 0.27), 0.42, Math.min(2.5, bw * 0.34), 1.95, 0.04, OPEN(r() < 0.25 ? 3 : 5));
-  F.quad(open, -side * (bw / 2 - bw * 0.27), 3.75, Math.min(1.7, bw * 0.24), 1.1, 0.04, OPEN(r() < 0.5 ? 0 : 1));
-  F.box(k.m.metal, -side * (bw / 2 - bw * 0.27), 3.68, Math.min(1.8, bw * 0.26), 0.06, 0.1, 0xc9cccc, 0, false);
+  const side = r() < 0.5 ? -1 : 1;
+  const form = o.top ? (old ? pick(r, [0, 1, 1]) : pick(r, [0, 2, 2, 3])) : 0;
+  if (form === 0) {
+    // 正面：玄関と、掃き出し窓、二階のベランダ
+    const pw = bw * 0.46;
+    const pu = side * (bw / 2 - pw / 2);
+    F.box(M, pu, 2.75, pw, 1.15, 0.1, accent, back - 0.12);
+    F.box(k.m.solid, pu, 2.6, pw, 0.2, back, dim(accent, 0.95));
+    for (const q of [-1, 1]) F.box(M, pu + (q * (pw - 0.1)) / 2, 2.75, 0.1, 1.15, back - 0.1, accent);
+    F.box(k.m.metal, pu, 3.9, pw + 0.04, 0.05, 0.16, 0xc3c6c6, back - 0.15, false);
+    F.box(k.m.solid, pu + side * (pw / 2 - 0.09), 0, 0.16, 2.6, 0.16, accent, back - 0.2);
+    F.quad(open, pu, 0.16, 1.15, 2.2, 0.03, OPEN(7));
+    F.box(k.m.concrete, pu, 0, 2, 0.16, back - 0.1, 0xb5b1a6, 0, false);
+    F.quad(open, pu, 2.85, 1.75, 2, 0.03, OPEN(4));
+    F.quad(open, -side * (bw / 2 - bw * 0.27), 0.42, Math.min(2.5, bw * 0.34), 1.95, 0.04, OPEN(r() < 0.25 ? 3 : 5));
+    F.quad(open, -side * (bw / 2 - bw * 0.27), 3.75, Math.min(1.7, bw * 0.24), 1.1, 0.04, OPEN(r() < 0.5 ? 0 : 1));
+    F.box(k.m.metal, -side * (bw / 2 - bw * 0.27), 3.68, Math.min(1.8, bw * 0.26), 0.06, 0.1, 0xc9cccc, 0, false);
+  } else if (form === 1) {
+    // 1階が前へ出て、その上に小さな屋根がかかる
+    const out = back - 0.1;
+    const g = faces(k, cx, y, cz, bw, bd + out * 2, rot);
+    const v = 2.72;
+    g.front.quad(M, 0, 0, bw, v, 0, [0, 0, bw / per, v / per], color, true);
+    for (const e of [-1, 1]) {
+      const p = [F.at((e * bw) / 2, 0, e > 0 ? out : 0), F.at((e * bw) / 2, 0, e > 0 ? 0 : out), F.at((e * bw) / 2, e > 0 ? v + 0.4 : v, e > 0 ? 0 : out), F.at((e * bw) / 2, e > 0 ? v : v + 0.4, e > 0 ? out : 0)];
+      k.b.poly(M, p, { color, cast: true, uvs: [[0, 0], [out / per, 0], [out / per, v / per], [0, v / per]] });
+    }
+    const w2 = bw / 2 + 0.3;
+    k.b.poly(k.m.roof, [F.at(-w2, v - 0.1, out + 0.35), F.at(w2, v - 0.1, out + 0.35), F.at(w2, v + 0.42, 0), F.at(-w2, v + 0.42, 0)], { color: roofC, cast: true, uvs: [[0, 0], [(w2 * 2) / 3.4, 0], [(w2 * 2) / 3.4, 0.45], [0, 0.45]] });
+    k.b.poly(k.m.solid, [F.at(-w2, v - 0.14, 0), F.at(w2, v - 0.14, 0), F.at(w2, v - 0.14, out + 0.35), F.at(-w2, v - 0.14, out + 0.35)], { color: 0xb8b2a4 });
+    k.b.beam(k.m.metal, F.at(-w2, v - 0.12, out + 0.38), F.at(w2, v - 0.12, out + 0.38), 0.11, 0x5d564e);
+    const pu = side * (bw / 2 - Math.min(1.4, bw * 0.24));
+    g.front.quad(open, pu, 0.12, 1.5, 2.15, 0.03, OPEN(7));
+    g.front.box(k.m.concrete, pu, 0, 1.8, 0.12, 0.35, 0xb5b1a6, 0, false);
+    const ww = Math.min(2.6, bw * 0.4);
+    g.front.quad(open, -side * (bw / 2 - ww / 2 - 0.5), 0.35, ww, 1.95, 0.04, OPEN(r() < 0.35 ? 3 : 5));
+    for (const e of bw > 6 ? [-1, 1] : [0]) {
+      const u = e * bw * 0.24;
+      F.quad(open, u, 3.72, 1.75, 1.2, 0.04, OPEN(r() < 0.3 ? 3 : 0));
+      // 雨戸の箱と、手すり
+      if (fine) F.box(k.m.metal, u + 1.18, 3.68, 0.55, 1.28, 0.14, 0x9a8f7c);
+      F.box(k.m.metal, u, 4.05, 1.9, 0.05, 0.05, 0x77706a, 0.2, false);
+      F.box(k.m.metal, u, 3.8, 1.9, 0.05, 0.05, 0x77706a, 0.2, false);
+    }
+  } else if (form === 2) {
+    // 新しい家：平らな正面に、色の違う縦の壁と、薄いひさし
+    const aw = Math.max(1.9, bw * 0.34);
+    const au = side * (bw / 2 - aw / 2);
+    const out = 0.45;
+    F.box(M, au, 0, aw, H - 0.05, out, accent, 0);
+    const G = (u: number, v: number, w: number, h: number, i: number) => F.quad(open, u, v, w, h, out + 0.03, OPEN(i));
+    G(au, 0.16, Math.min(1.15, aw - 0.4), 2.2, 7);
+    F.box(k.m.metal, au, 2.52, aw + 0.1, 0.1, 0.75, 0x3d4042, out);
+    F.box(k.m.concrete, au, 0, Math.min(aw, 1.9), 0.16, 0.8, 0xb5b1a6, out, false);
+    G(au, 3.7, Math.min(0.75, aw - 0.6), 1.35, 2);
+    const cu = -side * (aw / 2);
+    const cw = bw - aw;
+    F.quad(open, cu, 0.42, Math.min(2.5, cw * 0.7), 1.95, 0.04, OPEN(r() < 0.4 ? 3 : 5));
+    // 2階のベランダは、棒の手すりか、壁のまま
+    if (cw > 2.4) {
+      const bright = r() < 0.5;
+      F.quad(open, cu, 2.95, Math.min(1.75, cw * 0.6), 2, 0.03, OPEN(4));
+      F.box(M, cu, 2.75, cw - 0.1, 0.14, back - 0.15, accent);
+      F.box(bright ? k.m.metal : M, cu, bright ? 2.95 : 2.89, cw - 0.1, bright ? 0.72 : 0.95, 0.06, bright ? 0xdfe3e4 : accent, back - 0.22);
+      F.box(k.m.metal, cu, 3.86, cw - 0.06, 0.05, 0.1, 0xb9bcbc, back - 0.24, false);
+      for (const e of [-1, 1]) F.box(bright ? k.m.metal : M, cu + e * (cw / 2 - 0.08), 2.89, 0.06, 0.95, back - 0.2, bright ? 0xc9cdce : accent);
+    }
+  } else {
+    // 1階の一部を車庫にした家。上の階が前へ張り出す
+    const gw = Math.min(2.9, bw * 0.55);
+    const gu = side * (bw / 2 - gw / 2);
+    const out = back - 0.1;
+    F.box(M, 0, 2.7, bw, H - 2.72, out, accent, 0);
+    const G = (u: number, v: number, w: number, h: number, i: number) => F.quad(open, u, v, w, h, out + 0.03, OPEN(i));
+    F.quad(open, gu, 0.05, gw - 0.3, 2.35, 0.04, OPEN(3));
+    for (const e of [-1, 1]) F.box(M, e * (bw / 2 - 0.14), 0, 0.28, 2.72, 0.28, accent, out - 0.28);
+    F.quad(open, -side * (gw / 2), 0.16, Math.min(1.1, bw - gw - 0.4), 2.2, 0.03, OPEN(7));
+    const n = Math.max(1, Math.round(bw / 2.6));
+    for (let i = 0; i < n; i++) G(((i + 0.5) / n - 0.5) * bw, r() < 0.5 ? 3.75 : 3.3, r() < 0.4 ? 0.8 : 1.6, r() < 0.5 ? 1.2 : 1.6, r() < 0.5 ? 0 : 1);
+  }
   for (const [q, len] of [[f.left, bd], [f.right, bd], [f.back, bw]] as const) {
     const n = Math.max(2, Math.round(len / 2.8));
     for (let i = 0; i < n; i++) for (const v of [1.15, 3.85]) {

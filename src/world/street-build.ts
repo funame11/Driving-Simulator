@@ -179,7 +179,9 @@ export function flank(k: Kit, f: Face, w: number, H: number, n: number, o: Look,
   if (!fine) return;
   weather(k, f, w, H, r, 0);
   const pipes = 1 + ((r() * 3) | 0);
-  for (let i = 0; i < pipes; i++) f.box(k.m.metal, (r() - 0.3) * w * 0.7, 0.1, 0.09 + r() * 0.05, H - 0.4 - r() * 2, 0.1, dim(o.color, 0.78 + r() * 0.2), 0, false);
+  // 雨どいや配管は、窓と窓の間を通す
+  const gap = (u: number) => (Math.round((u / (w - 0.6) + 0.5) * cols) / cols - 0.5) * (w - 0.6) + (r() - 0.5) * 0.36;
+  for (let i = 0; i < pipes; i++) f.box(k.m.metal, gap((r() - 0.3) * w * 0.7), 0.1, 0.09 + r() * 0.05, H - 0.4 - r() * 2, 0.1, dim(o.color, 0.78 + r() * 0.2), 0, false);
   // メーターは、窓の下
   if (w > 2.6 && r() < 0.7) prop(k, f, 'meters', ((Math.floor(cols * 0.6) + 0.5) / cols - 0.5) * (w - 0.6), 0.12, 0.98, 0.7, 0.05);
 }

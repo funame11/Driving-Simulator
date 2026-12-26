@@ -4,6 +4,7 @@ import { dim, faces, FRONT, house, OPEN, openings, pick, roofTop, shopfronts, si
 import type { Kit } from './kit';
 import { getQuality, rng } from './materials';
 import type { TileData, XZ } from './route-data';
+import { pitched, readTop, riseOf, turnTop, type Pitch, type Top } from './roof-shape';
 import { crown, placeTower, sideColor, towerSpot, type Tower } from './route-front';
 import { blade, type TileSigns, type Tenant } from './route-signs';
 import { nearKit } from './route-walls';
@@ -25,7 +26,7 @@ const COLORS: Record<string, [string, string]> = {
 const PLAIN: [string, string, string][] = [['', '#e9e9e4', '#444']];
 
 /** 区画の建物。形と向きと屋根の色は地図と航空写真から、壁や窓は推定 */
-export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toMain: ToMain, ground: Map<number, number>, sheet: TileSigns, places: (string | number)[][], skip: Set<number>, fronts: XZ[], tops: Map<Collider, number>) {
+export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toMain: ToMain, ground: Map<number, number>, sheet: TileSigns, places: (string | number)[][], skip: Set<number>, fronts: XZ[], tops: Map<Collider, number>, roofs: ArrayLike<number>) {
   // 名前の分かっている施設と、それが向いている面
   const live = new Map(places.map(([n, f, ...v]) => [n as number, { face: f as number, list: Array.from({ length: v.length / 2 }, (_, i): Tenant => ({ name: v[i * 2] as string, kind: v[i * 2 + 1] as number })) }]));
   const towers: Tower[] = [];
@@ -64,6 +65,7 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
     const open = kind === SHOP || kind === STORE || kind === BLOCK;
     const front = homes && (open || kind === HOUSE || kind === WORKS) ? homes.face : A[a + 4] & 7;
     const face = rot + (front * Math.PI) / 2;
+    const top = turnTop(readTop(roofs, n), front);
     const parts: Part[] = [];
     for (let i = 0; i < count; i++, at++) {
       const q = at * 4;
@@ -98,10 +100,10 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
     };
     const spot = towerSpot(list, m.x, m.z, main);
     if (spot) towers.push(spot);
-    if (kind === HOUSE && floors === 1) parts.forEach((p, i) => wing(k, p, face, i || !tall ? 2.8 : Math.max(2.5, Math.min(3.4, tall - 1.1)), tone(roof), r));
+    if (kind === HOUSE && floors === 1) parts.forEach((p, i) => wing(k, p, face, i || !tall ? 2.8 : Math.max(2.5, Math.min(3.4, tall - 1.1)), tone(roof), r, false, i ? undefined : top));
     else if (kind === HOUSE && m.w > 4.2 && m.d > 4.2) {
-      house(k, m.x, m.z, m.w, m.d, face, r, { plain: plain || low, roof: tone(roof) });
-      for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r);
+      house(k, m.x, m.z, m.w, m.d, face, r, { plain: plain || low, roof: tone(roof), top });
+      for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r, false, top.kind === 'flat' ? top : { ...top, rise: 0, ridge: 0, kind: top.kind === 'shed' ? 'shed' : p.w > p.d ? 'gable' : 'across' }, true);
       // 1階が店の家は、通りの側に店先を張り出す
       if (list.length) {
         const f = sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), 0);
@@ -127,6 +129,11 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
           storefront(k, sheet, q, w, h, floors * 3, list, r, { ...look, dig: side ? 1.2 : 0.35, lead: !side && list.length ? 1.05 : 0, blades: !!side, plain, room: street >= 0 ? gap + (side ? 0 : 1.2) : 0.7 });
         },
       }, (x, y, z, w, d, c) => {
+        const seen = turnTop(top, long.rot === face ? 0 : 1);
+        if (seen.kind !== 'flat' && floors < 4) {
+          pitched(k, x, y, z, w, d, long.rot, { ...slopeOf(k, seen, w, d, look, floors * 3 + 0.6, tone(roof)), eave: 0.55 });
+          return;
+        }
         roofTop(k, x, y, z, w, d, long.rot, dim(c, 0.9), floors >= 4, r, !plain);
         if (!plain) roofGear(k, faces(k, x, m.y, z, w, d, long.rot), w, d, y - m.y, r);
       });
@@ -136,12 +143,12 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
         const g = shell(k, p, face, H, look, r);
         for (const [q, len] of listOf(g, p.w, p.d)) flank(k, q, len, H, floors, look, r, plain, () => false);
       }
-    } else if (kind === SHOP) shop(k, t, parts, face, r, name, far < 90 && !list.length ? pick(r, PLAIN) : null, tall, dress);
+    } else if (kind === SHOP) shop(k, t, parts, face, r, name, far < 90 && !list.length ? pick(r, PLAIN) : null, tall, dress, top, tone(roof));
     else if (kind === WORKS) {
       const H = works(k, parts, face, r, tone(roof), tall);
       if (list.length) crown(sheet, faces(k, m.x, m.y, m.z, m.w, m.d, face).front, m.w, H, list[0]);
     }
-    else if (kind === BLOCK || kind === STORE || kind === FLAT) yield* block(k, t, parts, face, floors, tall, kind === STORE, name, r, paint, dress);
+    else if (kind === BLOCK || kind === STORE || kind === FLAT) yield* block(k, t, parts, face, floors, tall, kind === STORE, name, r, paint, dress, top, tone(roof));
     else if (kind === SCHOOL) {
       school(k, parts, face, floors, r);
       if (list.length) crown(sheet, sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), Math.max(0, turn)), turn % 2 ? m.d : m.w, floors * 3.5 + 0.7, list[0]);
@@ -235,12 +242,23 @@ function tone(c: number) {
 const WALLS = [0xe6e2d8, 0xd8d3c8, 0xcfc6b2, 0xbfc3c2, 0xe0dccf];
 
 /** 片流れの屋根の、小さな棟や物置 */
-function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => number, small = false) {
+function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => number, small = false, top?: Top, joined = false) {
   const f = faces(k, p.x, p.y, p.z, p.w, p.d, rot);
   const wall = small ? k.m.wall : siding(k);
   const color = pick(r, WALLS);
   const rise = Math.min(1.3, p.d * 0.16);
   for (const [q, len] of [[f.front, p.w], [f.back, p.w], [f.left, p.d], [f.right, p.d]] as const) q.quad(wall, 0, 0, len, H + (q === f.front ? 0 : 0.02), 0, [0, 0, len / 3, H / 3], color, true);
+  if (top) {
+    if (top.kind === 'flat') roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(color, 0.96), false, r, false);
+    else pitched(k, p.x, p.y + H, p.z, p.w, p.d, rot, {
+      kind: top.kind, ridge: top.ridge, high: top.high, rise: riseOf(top, p.w, p.d, 0.4), eave: Math.min(0.45, p.w * 0.1), color: roof, mat: k.m.roof,
+      wall, wallColor: color, wallUv: (u, v) => [u / 3, (H + v) / 3], trim: dim(color, 0.7),
+      // 母屋につながった棟は、ふち板が母屋の屋根に食い込むので付けない
+      low: joined || getQuality() === 'low',
+    });
+    boxWindows(k, f, p, H, r);
+    return;
+  }
   const [w, d] = [p.w / 2 + 0.3, 0.3];
   const at = (u: number, v: number, out: number, b: boolean): P3 => (b ? f.back.at(-u, v, out) : f.front.at(u, v, out));
   k.b.poly(k.m.roof, [at(-w, H - 0.02, d, false), at(w, H - 0.02, d, false), at(w, H + rise, d, true), at(-w, H + rise, d, true)], { color: roof, cast: true, uvs: [[0, 0], [p.w / 3.4, 0], [p.w / 3.4, p.d / 3.4], [0, p.d / 3.4]] });
@@ -255,7 +273,23 @@ function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => nu
     if (p.w > 2.2) f.front.quad(open, 0, 0.05, Math.min(p.w * 0.7, 2.4), 2, 0.03, OPEN(3));
     return;
   }
-  for (let v = 1; v < H - 1; v += 2.8) for (const [q, len] of [[f.front, p.w], [f.left, p.d], [f.right, p.d]] as const) if (len > 2.6) q.quad(open, 0, v, 1.5, 1.05, 0.035, OPEN(r() < 0.5 ? 0 : 1));
+  boxWindows(k, f, p, H, r);
+}
+
+/** 小さな棟の窓 */
+function boxWindows(k: Kit, f: Faces, p: Part, H: number, r: () => number) {
+  for (let v = 1; v < H - 1; v += 2.8) for (const [q, len] of [[f.front, p.w], [f.left, p.d], [f.right, p.d]] as const) {
+    const n = Math.max(1, Math.min(3, Math.floor(len / 3.2)));
+    if (len > 2.6) for (let i = 0; i < n; i++) q.quad(openings(k), ((i + 0.5) / n - 0.5) * len, v, 1.5, 1.05, 0.035, OPEN(r() < 0.5 ? 0 : 1));
+  }
+}
+
+/** 細かい仕上げの壁の建物に載せる、傾いた屋根。妻も、壁と同じ仕上げにする */
+function slopeOf(k: Kit, o: Top, w: number, d: number, look: { fin: Skin; color: number }, H: number, color: number): Pitch {
+  return {
+    kind: o.kind === 'flat' ? 'gable' : o.kind, ridge: o.ridge, high: o.high, rise: riseOf(o, w, d, 0.32), eave: 0.35, color, mat: k.m.roof,
+    wall: k.m.street().wall, wallColor: look.color, wallUv: (u, v) => [look.fin * 256 + 60 + u, H + v], trim: dim(look.color, 0.62), low: getQuality() === 'low',
+  };
 }
 
 /** 平らな屋根の四角い棟 */
@@ -267,30 +301,37 @@ function hall(k: Kit, p: Part, rot: number, H: number, color: number, r: () => n
   return f;
 }
 
-/** 平らな屋根の棟を、細かい仕上げの壁で作る。open の面は、下から cut [m] までを店のためにあけておく */
-function shell(k: Kit, p: Part, rot: number, H: number, o: Look | { fin: Skin; color: number }, r: () => number, open = -1, cut = 0, plain = true) {
+/** 平らな屋根の棟を、細かい仕上げの壁で作る。holes は、面ごとに、下から何 m までをあけておくか */
+function shell(k: Kit, p: Part, rot: number, H: number, o: Look | { fin: Skin; color: number }, r: () => number, holes: Record<number, number> = {}, plain = true, over?: Pitch, skip = -1) {
   const f = faces(k, p.x, p.y, p.z, p.w, p.d, rot);
   listOf(f, p.w, p.d).forEach(([q, len], i) => {
-    const v = i === open ? cut : 0;
-    skinQuad(k, q, 0, v, len, H - v, 0, o.fin, o.color, true);
+    if (i === skip) return;
+    const v = holes[i] ?? 0;
+    if (H - v > 0.05) skinQuad(k, q, 0, v, len, H - v, 0, o.fin, o.color, true);
   });
+  if (over) {
+    pitched(k, p.x, p.y + H, p.z, p.w, p.d, rot, over);
+    return f;
+  }
   roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(o.color, 0.96), false, r, false);
   if (!plain) roofGear(k, f, p.w, p.d, H, r);
   return f;
 }
 
 /** 国道沿いの店 */
-function shop(k: Kit, t: TileData, parts: Part[], rot: number, r: () => number, name: string, board: [string, string, string] | null, tall: number, { sheet, list, street, plain, room }: Dress) {
+function shop(k: Kit, t: TileData, parts: Part[], rot: number, r: () => number, name: string, board: [string, string, string] | null, tall: number, { sheet, list, street, plain, room }: Dress, top: Top, roof: number) {
   const m = parts[0];
   const H = tall ? Math.max(3.8, Math.min(16, tall)) : m.w * m.d > 500 ? 6.4 + r() * 1.6 : 4.3 + r() * 0.9;
   const base = pick(r, [0xefece4, 0xe3ddd0, 0xd5d8d8, 0xf2f0ea, 0xc9bda8]);
   const fin = pick(r, [SKIN.siding, SKIN.rib, SKIN.alc, SKIN.panel, SKIN.plaster]);
+  // 小さめの店は、傾いた屋根のこともある
+  const slope = top.kind !== 'flat' && m.w * m.d < 320 && H < 9;
   const [bg, fg] = COLORS[name] ?? [pick(r, ['#b9482f', '#2c5c8a', '#3f7a52', '#6a5747', '#c98a2b']), '#fff'];
   const accent = parseInt(bg.slice(1), 16);
   const look: Look = { ...lookOf(r, base, 2), fin, color: base };
   parts.forEach((p, i) => {
     const h = Math.min(H - 0.15, 3.9);
-    const f = shell(k, p, rot, i ? Math.min(H, 4.2) : H, { fin, color: base }, r, !i && list.length ? 0 : -1, h, plain);
+    const f = shell(k, p, rot, i ? Math.min(H, 4.2) : H, { fin, color: base }, r, !i && list.length ? { 0: h } : {}, plain, !i && slope ? slopeOf(k, top, p.w, p.d, { fin, color: base }, H, roof) : undefined);
     // 背の高い店は、上の階に窓を付ける
     const rows = Math.round(H / 3.4);
     if (!i && H > 6.4 && m.w * m.d < 450) listOf(f, p.w, p.d).forEach(([q, len], j) => (j === street || !j ? facade(k, q, len, H, rows, look, r, 1, plain) : flank(k, q, len, H, rows, look, r, plain, () => false)));
@@ -364,21 +405,66 @@ function works(k: Kit, parts: Part[], rot: number, r: () => number, roof: number
   return top;
 }
 
-/** 事務所や3階建ての家など、平らな屋根の箱型の建物。store なら1階が店 */
-function* block(k: Kit, t: TileData, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number, paint: number | undefined, { sheet, list, street, plain, room, clear }: Dress): Generator<void> {
+/** ビルの1つの塊 */
+interface Mass {
+  p: Part;
+  H: number;
+  n: number;
+  /** 店の入る面 */
+  face: number;
+  /** この面は、高さ over [m]、floor 階から上だけを見せる */
+  behind: number;
+  over: number;
+  floor: number;
+  /** ほかの塊に隠れて見えない面 */
+  hidden: number;
+  roof?: Pitch;
+}
+
+/** 事務所や3階建ての家など。store なら1階が店 */
+function* block(k: Kit, t: TileData, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number, paint: number | undefined, { sheet, list, street, plain, room, clear }: Dress, top: Top, roof: number): Generator<void> {
   const look = lookOf(r, paint ?? sideColor(r), Math.max(floors, tall / 4));
+  const masses: Mass[] = [];
   for (const [i, p] of parts.entries()) {
-    const H = tall ? Math.max(3, tall - 0.4) * (i && p.w * p.d < 40 ? 0.75 : 1) : floors * 3.1 + 0.5;
+    // 傾いた屋根は、木造や低い建物だけに載せる
+    const slope = !i && top.kind !== 'flat' && (top.real || (floors < 4 && top.frame !== 2)) && Math.min(p.w, p.d) > 3;
+    const rise = slope ? riseOf(top, p.w, p.d, 0.32) : 0;
+    const H = slope && top.eave > 2.6 ? top.eave : tall ? Math.max(3, tall - 0.4 - rise * 0.55) * (i && p.w * p.d < 40 ? 0.75 : 1) : floors * 3.1 + 0.5;
     // 階数の記録が高さと合わない建物は、高さから数える
     const n = H / floors > 4.6 ? Math.round(H / 3.5) : Math.max(1, Math.min(floors, Math.round(H / 2.7)));
-    const fh = H / n;
     // 店の入る面。名前のある施設の向き、なければ大通りの向き
     const face = i ? -1 : list.length ? 0 : street >= 0 ? street : store ? 0 : -1;
+    const whole: Mass = { p, H, n, face, behind: -1, over: 0, floor: 0, hidden: -1, roof: slope ? slopeOf(k, top, p.w, p.d, look, H, roof) : undefined };
+    const cut = i || slope ? null : steps(top, p, H, n, street, r);
+    if (!cut) {
+      masses.push(whole);
+      continue;
+    }
+    // 一段低い側を切り分けて、2つの塊にする
+    const { side, depth, low, slant } = cut;
+    const [w, d] = side % 2 ? [p.w - depth, p.d] : [p.w, p.d - depth];
+    const a = rot + (side * Math.PI) / 2;
+    const [nx, nz] = [Math.sin(a), Math.cos(a)];
+    const o = ((side % 2 ? p.w : p.d) - depth) / 2;
+    const Hl = (low * H) / n;
+    masses.push({ ...whole, p: { ...p, x: p.x - (nx * depth) / 2, z: p.z - (nz * depth) / 2, w, d }, face: side === face ? -1 : face, behind: side, over: slant ? H : Hl, floor: low });
+    masses.push({
+      p: { ...p, x: p.x + nx * o, z: p.z + nz * o, w: side % 2 ? depth : p.w, d: side % 2 ? p.d : depth }, H: Hl, n: low, face: side === face ? face : -1, behind: -1, over: 0, floor: 0, hidden: (side + 2) % 4,
+      roof: slant ? { ...slopeOf(k, top, 1, 1, look, Hl, dim(look.color, 0.97)), kind: 'shed', high: (side + 2) % 4, rise: H - Hl, eave: 0, mat: k.m.concrete, low: true } : undefined,
+    });
+  }
+  for (const { p, H, n, face, behind, over, floor, hidden, roof: slope } of masses) {
+    const fh = H / n;
     const cut = Math.min(fh, 3.6);
-    const f = shell(k, p, rot, H, look, r, face, cut, plain);
+    const f = shell(k, p, rot, H, look, r, { [face]: cut, [behind]: over }, plain, slope, hidden);
     for (const [j, [q, len]] of listOf(f, p.w, p.d).entries()) {
       // 大きな建物は、1面ずつ作る
       if (len * H > 200) yield;
+      if (j === hidden) continue;
+      if (j === behind) {
+        if (over < H - 1) facade(k, q, len, H, n, look, r, floor, plain);
+        continue;
+      }
       if (j !== face) {
         if (j === street) facade(k, q, len, H, n, look, r, 0, plain);
         else flank(k, q, len, H, n, look, r, plain, clear(q));
@@ -397,6 +483,21 @@ function* block(k: Kit, t: TileData, parts: Part[], rot: number, floors: number,
       k.plate(name, bg, fg, px, py, pz, q.rot, Math.min(w * 0.7, name.length * 0.6), 0.52);
     }
   }
+}
+
+/** 上の階が下がった建物か。測ってあればそのとおりに、なければ、通りに面した中くらいのビルの一部をそうする */
+function steps(top: Top, p: Part, H: number, n: number, street: number, r: () => number): { side: number; depth: number; low: number; slant: boolean } | null {
+  const luck = [r(), r(), r()];
+  if (n < 2) return null;
+  const across = (side: number) => (side % 2 ? p.w : p.d);
+  if (top.step) {
+    const { side, part, drop } = top.step;
+    const depth = across(side) * part;
+    if (depth < 1.2 || across(side) - depth < 2.5) return null;
+    return { side, depth, low: Math.max(1, Math.min(n - 1, Math.round(((H - drop) / H) * n))), slant: false };
+  }
+  if (top.real || street < 0 || n < 4 || n > 12 || across(street) < 8.5 || luck[0] > 0.34) return null;
+  return { side: street, depth: Math.min(across(street) * 0.35, 1.5 + luck[1] * 1.8), low: n - (n > 5 && luck[1] > 0.5 ? 2 : 1), slant: luck[2] < 0.45 };
 }
 
 function school(k: Kit, parts: Part[], rot: number, floors: number, r: () => number) {

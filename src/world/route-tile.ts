@@ -9,7 +9,7 @@ import { getQuality, orderOf, rng, type Materials } from './materials';
 import { CAR_COLORS } from './props';
 import { tileBuildings, type ToMain } from './route-buildings';
 import { photoWalls } from './route-walls';
-import { along, CURB, type At, type Over, type RouteEdge, type RouteIndex, type TileData, type XZ } from './route-data';
+import { along, CURB, type At, type Over, type Roofs, type RouteEdge, type RouteIndex, type TileData, type XZ } from './route-data';
 import type { Parked, Tree } from './route-field';
 import { buildOver, type overSides } from './route-over';
 import { dressStreet, type Pole } from './route-street';
@@ -45,6 +45,7 @@ export interface Plan {
   toMain: ToMain;
   /** 店や町や路線の名前 */
   names: RouteNames;
+  roofs: Roofs;
   /** 道と位置から [市区町村, 町名] */
   townAt: (edge: number, s: number) => [string, string];
   has: (i: number, j: number) => boolean;
@@ -156,7 +157,7 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   /** 建物の高さ */
   const tops = new Map<Collider, number>();
   const poles: Pole[] = [];
-  yield* tileBuildings(k, t, colliders, P.toMain, ground, board, P.names.places[`${t.i},${t.j}`] ?? [], skip, fronts, tops);
+  yield* tileBuildings(k, t, colliders, P.toMain, ground, board, P.names.places[`${t.i},${t.j}`] ?? [], skip, fronts, tops, P.roofs.get(`${t.i},${t.j}`) ?? []);
   if (t.walls) {
     const w = photoWalls(m, t, ground, skip);
     root.add(w);
