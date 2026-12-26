@@ -3,6 +3,7 @@ import type { TownMap } from '../nav/town';
 import type { Collider, ColliderGrid, Ground } from '../physics/ground';
 import type { LaneNet } from '../traffic/lanes';
 import type { SignalSystem } from '../traffic/signals';
+import type { WalkMap } from './route-walk';
 import type { RealView } from './real';
 
 export interface Spawn {
@@ -63,6 +64,8 @@ export interface World {
   onLamps?: () => void;
   /** 他の車を、プレイヤーからこの距離の中だけに走らせる [m] */
   roam?: number;
+  /** 歩道のつながり。なければ、歩行者は出さない */
+  walk?: WalkMap;
   /** 描く前に、見えない区画をまとめて外す。near [m] より近い区画は、影を落とすことがあるので残す */
   cull?: (view: Frustum, near: number) => void;
   /** 片付けるとき */

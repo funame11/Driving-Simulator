@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Texture } from 'three';
 import { expect, test } from 'vitest';
 import { Router } from '../src/nav/router';
+import { PeopleSim } from '../src/traffic/people';
 import { TrafficSim } from '../src/traffic/sim';
 import { Materials } from '../src/world/materials';
 import { buildRoute } from '../src/world/route';
@@ -114,3 +115,54 @@ export const navTest = (k: number, part: number) =>
     }
     expect([...hit]).toEqual([]);
   }, 180000);
+
+/** 出発地点のまわりの歩行者と自転車を、他の車と一緒に動かして見張る */
+export const peopleTest = (list: [string, number, number][]) =>
+  test.each(list)('%s：人は歩道と横断歩道だけを通り、信号を守り、車にひかれない', async (_, x, z) => {
+    const { w } = await open();
+    await w.load!(x, z);
+    const map = w.walk!;
+    const eye = { x, z };
+    const sim = new PeopleSim(map, 60, 12, 150, eye);
+    const cars = new TrafficSim(w.lanes!, w.signals, w.traffic, eye, undefined, w.roam);
+    cars.crossings = sim.crossings;
+    const bad = new Set<string>();
+    const at = (p: { x: number; z: number }) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`;
+    let [crossed, on, n, moved, jump, held] = [0, 0, 0, 0, 0, 0];
+    const dt = 1 / 30;
+    for (let t = 0; t < 150; t += dt) {
+      w.signals!.time += dt;
+      const before = sim.people.map((p) => ({ x: p.x, z: p.z, on: p.on, state: p.state, edge: p.edge }));
+      cars.update(dt, { ...eye, dx: 0, dz: 1, speed: 0, length: 0, width: 0, blinker: 0 });
+      sim.update(dt, eye, null, cars.cars);
+      const look = Math.round(t / dt) % 10 === 0;
+      sim.people.forEach((p, i) => {
+        const b = before[i];
+        if (!p.on || !b.on) return;
+        const d = Math.hypot(p.x - b.x, p.z - b.z);
+        // 遠くで使い直したとき以外は、飛ばない
+        if (d > 0.3 && Math.hypot(b.x - x, b.z - z) < 150) jump++;
+        if (d < 5) moved += d;
+        if (b.state === 'wait' && p.state === 'cross') {
+          crossed++;
+          if (p.zebra!.group >= 0 && w.signals!.state(p.zebra!.group) !== 'r') bad.add(`信号無視 ${at(p)}`);
+        }
+        if (!look) return;
+        n++;
+        if (p.state === 'wait') held++;
+        if (p.state !== 'cross' && w.lanes!.close(p.x, p.z, 1.3)) bad.add(`車道 ${p.state} ${at(p)}`);
+        if (p.state !== 'cross' && !map.free(p.x, p.z, 0.05)) bad.add(`物の中 ${p.state} ${at(p)}`);
+        // 車の形に、体の中心が入っていないか
+        for (const c of cars.cars) {
+          const [u, v] = [p.x - c.x, p.z - c.z];
+          if (Math.abs(u * Math.cos(c.yaw) - v * Math.sin(c.yaw)) < 0.95 && Math.abs(u * Math.sin(c.yaw) + v * Math.cos(c.yaw)) < c.length / 2 + 0.1) bad.add(`車と重なる ${p.state} ${at(p)} 車 ${c.v.toFixed(1)}`);
+        }
+      });
+      if (look) on += sim.people.filter((p) => p.on).length;
+    }
+    const note = `出ている割合 ${(on / (450 * sim.people.length)).toFixed(2)}、横断 ${crossed} 回、平均の速さ ${(moved / (n / 3)).toFixed(2)}、待ち ${(held / n).toFixed(2)}`;
+    expect([...bad]).toEqual([]);
+    expect(jump, '飛んだ回数').toBe(0);
+    expect(on / (450 * sim.people.length), note).toBeGreaterThan(0.75);
+    expect(crossed, note).toBeGreaterThan(0);
+  }, 90000);
