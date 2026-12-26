@@ -83,7 +83,9 @@ def fit(b,H):
             c=np.linalg.lstsq(A[m],h[m],rcond=None)[0];e=np.abs(A@c-h);m=e<=max(.12,np.percentile(e,80))
         p=A@c;s=float(np.minimum(e,1.2).mean());rise=float(p.max()-p.min())
         if t and rise<.45 or t in(GU,GV,HIP) and c[1]<0:continue
-        best.append((s+(.04 if t else 0)+(.03 if o else 0)+(.05 if t==SHED else 0),t,float(p.min()),rise if t else 0.,o))
+        # 高いビルの段差や屋上の設備を、急な三角屋根と読まない
+        if t and (p.min()>11 or (np.hypot(*c[1:]) if t==SHED else c[1])>(.6 if t==SHED else 1.05)):continue
+        best.append((s+(.04 if t else 0)+(.03 if o else 0)+(.05 if t==SHED else 0)+(.07 if t==GU and d>1.6*w or t==GV and w>1.6*d else 0),t,float(p.min()),rise if t else 0.,o))
     s,t,e,r,o=min(best)
     if t==SHED:c=np.linalg.lstsq(np.stack([one,u,v],1),h,rcond=None)[0];o=(0 if c[1]>0 else 1) if abs(c[1])*w>abs(c[2])*d else (2 if c[2]>0 else 3)      # 高い側：+u −u +v −v
     if t==FLAT and s>.35:
