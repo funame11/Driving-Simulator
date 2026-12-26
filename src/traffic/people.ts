@@ -31,6 +31,8 @@ export interface Person {
   /** 端まで行ったら、どうするか */
   plan: 'cross' | 'corner';
   zebra: Zebra | null;
+  /** 横断歩道の幅の中での、寄り方 [m] */
+  spread: number;
   t: number;
   pts: XZ[];
   to: { edge: RouteEdge; side: 1 | -1; end: 0 | 1 } | null;
@@ -64,7 +66,7 @@ export class PeopleSim {
 
   constructor(readonly map: WalkMap, walkers: number, bikes: number, readonly reach: number, eye: { x: number; z: number }) {
     const make = (bike: boolean): Person => {
-      const p: Person = { id: this.people.length, bike, look: this.r(), x: 0, z: 0, yaw: 0, v: 0, pace: bike ? 2.7 + this.r() * 1.1 : 1.05 + this.r() * 0.5, phase: this.r() * 6.28, on: false, state: 'walk', edge: null, side: 1, dir: 1, s: 0, f: 0.5, o: 0, plan: 'corner', zebra: null, t: 0, pts: [], to: null, halt: 0, stuck: 0, check: 0, clear: true, held: false };
+      const p: Person = { id: this.people.length, bike, look: this.r(), x: 0, z: 0, yaw: 0, v: 0, pace: bike ? 2.7 + this.r() * 1.1 : 1.05 + this.r() * 0.5, phase: this.r() * 6.28, on: false, state: 'walk', edge: null, side: 1, dir: 1, s: 0, f: 0.5, o: 0, plan: 'corner', zebra: null, spread: 0, t: 0, pts: [], to: null, halt: 0, stuck: 0, check: 0, clear: true, held: false };
       this.people.push(p);
       return p;
     };
@@ -120,11 +122,29 @@ export class PeopleSim {
     const mid = crossed ? [] : this.map.middle(p.edge!).filter((z) => (z.s - p.s) * p.dir > 3);
     if (mid.length && this.r() < 0.35) {
       p.zebra = mid[(this.r() * mid.length) | 0];
-      p.plan = 'cross';
-      return;
+      if (this.fit(p)) {
+        p.plan = 'cross';
+        return;
+      }
     }
     p.zebra = this.map.zebra(p.edge!, p.dir > 0 ? 1 : 0);
+    if (p.zebra && !this.fit(p)) p.zebra = null;
     p.plan = p.zebra && p.zebra.w < 30 && this.r() < 0.5 ? 'cross' : 'corner';
+  }
+
+  /** 横断歩道の幅の中でばらける。待つ所と渡った先に、柵や柱がない位置を選ぶ */
+  private fit(p: Person) {
+    const z = p.zebra!;
+    const first = ((p.look * 7.3) % 1 - 0.5) * 2.2;
+    for (const k of [first, first / 2, 0, -first / 2, -first]) {
+      const q = along(p.edge!, z.s + k);
+      const [x, y] = [q.x + (q.lx * q.car) / 2, q.z + (q.lz * q.car) / 2];
+      if ([-1.15, -0.8, -0.45, -0.1, z.w + 0.1, z.w + 0.6, z.w + 1.15].every((t) => this.map.free(x + z.ux * t, y + z.uz * t, 0.25))) {
+        p.spread = k;
+        return true;
+      }
+    }
+    return false;
   }
 
   update(dt: number, eye: { x: number; z: number }, player: Mover | null, cars: { x: number; z: number; yaw: number; v: number; length: number }[]) {
@@ -268,8 +288,7 @@ export class PeopleSim {
   private along(p: Person, d: number, dt: number) {
     const e = p.edge!;
     const end = p.dir > 0 ? 1 : 0;
-    // 渡る人は、横断歩道の幅の中でばらけて待つ
-    const spread = p.plan === 'cross' && p.zebra ? ((p.look * 7.3) % 1 - 0.5) * 2.2 : 0;
+    const spread = p.plan === 'cross' && p.zebra ? p.spread : 0;
     const goal = (p.plan === 'cross' && p.zebra ? p.zebra.s : this.map.limit(e, end)) + spread;
     const rest = (goal - p.s) * p.dir;
     const s = p.s + p.dir * Math.min(d, Math.max(0, rest));

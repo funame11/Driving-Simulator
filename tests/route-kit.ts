@@ -118,8 +118,11 @@ export const navTest = (k: number, part: number) =>
 
 /** 出発地点のまわりの歩行者と自転車を、他の車と一緒に動かして見張る */
 export const peopleTest = (list: [string, number, number][]) =>
-  test.each(list)('%s：人は歩道と横断歩道だけを通り、信号を守り、車にひかれない', async (_, x, z) => {
+  test.each(list)('%s：人は歩道と横断歩道だけを通り、信号を守り、車にひかれない', async (_, x0, z0) => {
     const { w } = await open();
+    // 車の通り道をふさがない所から見る
+    let [x, z] = [x0, z0];
+    for (let a = 0; w.lanes!.lanes.some((l) => l.x.some((u, i) => Math.hypot(u - x, l.z[i] - z) < 14)); a++) [x, z] = [x0 + Math.cos(a) * (20 + a * 2), z0 + Math.sin(a) * (20 + a * 2)];
     await w.load!(x, z);
     const map = w.walk!;
     const eye = { x, z };
@@ -128,13 +131,14 @@ export const peopleTest = (list: [string, number, number][]) =>
     cars.crossings = sim.crossings;
     const bad = new Set<string>();
     const at = (p: { x: number; z: number }) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`;
-    let [crossed, on, n, moved, jump, held] = [0, 0, 0, 0, 0, 0];
+    let [crossed, on, n, moved, jump, held, stuck] = [0, 0, 0, 0, 0, 0, 0];
     const dt = 1 / 30;
     for (let t = 0; t < 150; t += dt) {
       w.signals!.time += dt;
       const before = sim.people.map((p) => ({ x: p.x, z: p.z, on: p.on, state: p.state, edge: p.edge }));
       cars.update(dt, { ...eye, dx: 0, dz: 1, speed: 0, length: 0, width: 0, blinker: 0 });
       sim.update(dt, eye, null, cars.cars);
+      for (const c of cars.cars) stuck = Math.max(stuck, c.stuck);
       const look = Math.round(t / dt) % 10 === 0;
       sim.people.forEach((p, i) => {
         const b = before[i];
@@ -163,6 +167,7 @@ export const peopleTest = (list: [string, number, number][]) =>
     const note = `出ている割合 ${(on / (450 * sim.people.length)).toFixed(2)}、横断 ${crossed} 回、平均の速さ ${(moved / (n / 3)).toFixed(2)}、待ち ${(held / n).toFixed(2)}`;
     expect([...bad]).toEqual([]);
     expect(jump, '飛んだ回数').toBe(0);
+    expect(stuck, '車の最長の停止時間').toBeLessThan(60);
     expect(on / (450 * sim.people.length), note).toBeGreaterThan(0.75);
     expect(crossed, note).toBeGreaterThan(0);
   }, 90000);
