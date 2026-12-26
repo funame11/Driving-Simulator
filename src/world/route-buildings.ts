@@ -232,7 +232,18 @@ function apron(k: Kit, t: TileData, f: Faces['front'], w: number, room: number) 
 /** 家の前の地面。道に出るまでの所に、コンクリートや砂利やれんがを敷く */
 function yard(k: Kit, t: TileData, f: Faces['front'], w: number, r: () => number, old: boolean, vacant: (x: number, z: number) => boolean) {
   if (getQuality() === 'low') return;
-  const free = (u: number, o: number) => { const [x, , z] = f.at(u, 0, o); return t.kindAt(x, z) === 0 && vacant(x, z); };
+  // 区画の外は、道があるかどうかがわからない
+  const inside = (x: number, z: number) => x > t.x0 && z > t.z0 && x < t.x0 + t.size && z < t.z0 + t.size;
+  /** 壁から道や隣の家までの奥行き [m]。敷けなければ 0 */
+  const reach = (u: number) => {
+    let D = 0;
+    for (; D < 5.2; D += 0.2) {
+      const [x, , z] = f.at(u, 0, D + 0.3);
+      if (!inside(x, z)) return 0;
+      if (t.kindAt(x, z) !== 0 || !vacant(x, z)) break;
+    }
+    return D;
+  };
   const kind = r();
   const [fin, color] = old
     ? kind < 0.4 ? [SKIN.gravel, pick(r, [0xa9a49a, 0x9a958c, 0xb8b0a0])] : kind < 0.75 ? [SKIN.slab, pick(r, [0xb0ada5, 0xa39f96])] : [-1, 0]
@@ -246,21 +257,20 @@ function yard(k: Kit, t: TileData, f: Faces['front'], w: number, r: () => number
   const step = wide / n;
   const a = fin * STEP + 40;
   const P = (u: number, o: number): P3 => { const [x, , z] = f.at(u, 0, o); return [x, k.h(x, z) + 0.026, z]; };
-  let far = 0;
+  const at = Array.from({ length: n + 1 }, (_, i) => reach(mid - wide / 2 + Math.min(wide - 0.05, Math.max(0.05, i * step))));
+  // 道の縁は 1 m の升目なので、両どなりに合わせて、ぎざぎざをならす
+  const deep = at.map((d, i) => (d ? Math.min(d, (at[i - 1] ?? d) + 0.5, (at[i + 1] ?? d) + 0.5) : 0));
+  const far = Math.max(...deep);
   for (let i = 0; i < n; i++) {
-    const [u0, u1] = [mid - wide / 2 + i * step, mid - wide / 2 + (i + 1) * step];
-    // 道の手前まで。奥行きは列ごとに測る
-    let D = 0;
-    while (D < 5.2 && free(u0 + 0.05, D + 0.4) && free(u1 - 0.05, D + 0.4)) D += 0.4;
-    if (D < 0.8) continue;
-    far = Math.max(far, D);
-    const m = Math.ceil(D / 2.6);
+    const [u0, u1, d0, d1] = [mid - wide / 2 + i * step, mid - wide / 2 + (i + 1) * step, deep[i], deep[i + 1]];
+    if (Math.min(d0, d1) < 0.8) continue;
+    const m = Math.ceil(Math.max(d0, d1) / 2.6);
     for (let j = 0; j < m; j++) {
-      const [o0, o1] = [(D * j) / m, (D * (j + 1)) / m];
-      k.b.poly(k.m.street().wall, [P(u0, o1), P(u1, o1), P(u1, o0), P(u0, o0)], { color, normal: [0, 1, 0], uvs: [[a + u0, o1], [a + u1, o1], [a + u1, o0], [a + u0, o0]] });
+      const [p, q] = [j / m, (j + 1) / m];
+      k.b.poly(k.m.street().wall, [P(u0, d0 * q), P(u1, d1 * q), P(u1, d1 * p), P(u0, d0 * p)], { color, normal: [0, 1, 0], uvs: [[a + u0, d0 * q], [a + u1, d1 * q], [a + u1, d1 * p], [a + u0, d0 * p]] });
     }
   }
-  if (far) t.paved.push([...P(mid, far / 2), wide / 2, far / 2, f.rot]);
+  if (far >= 0.8) t.paved.push([...P(mid, far / 2), wide / 2, far / 2, f.rot]);
 }
 
 /** ベランダのある面では、縦の看板だけをベランダの外へ出す */
