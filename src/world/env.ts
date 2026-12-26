@@ -1,6 +1,7 @@
 import {
-  AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, DirectionalLight, DynamicDrawUsage, Fog, HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments,
-  CircleGeometry, ClampToEdgeWrapping, Float32BufferAttribute, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, PMREMGenerator, Scene, SphereGeometry, Vector3, type Texture, type WebGLRenderer,
+  AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, DepthTexture, DirectionalLight, DynamicDrawUsage, Fog, HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments,
+  CircleGeometry, ClampToEdgeWrapping, Float32BufferAttribute, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, PMREMGenerator, Scene, SphereGeometry, Vector3,
+  LessEqualCompare, LinearFilter, RedFormat, UnsignedIntType, WebGLRenderTarget, type WebGLRenderer,
 } from 'three';
 import { photo } from '../assets';
 import { canvasTexture, rng, type Quality } from './materials';
@@ -40,7 +41,7 @@ export class Environment {
   /** 遠くの山なみや街並み */
   private far: Mesh<BufferGeometry, MeshBasicMaterial>;
   private haze = { value: new Color() };
-  private envMap: Texture | null = null;
+  private envMap: WebGLRenderTarget | null = null;
   private rain: LineSegments | null = null;
   private pools: InstancedMesh | null = null;
   private shadowSize = 90;
@@ -74,7 +75,12 @@ export class Environment {
     this.shadowSize = q === 'high' ? 64 : 48;
     this.sun.shadow.mapSize.set(s, s);
     this.sun.shadow.map?.dispose();
-    this.sun.shadow.map = null;
+    // 使うのは奥行きだけ。色の面は、いちばん小さい形式にしてメモリーを減らす
+    const depth = new DepthTexture(s, s, UnsignedIntType);
+    depth.name = 'sun.shadowMap';
+    depth.compareFunction = LessEqualCompare;
+    depth.minFilter = depth.magFilter = LinearFilter;
+    this.sun.shadow.map = q === 'low' ? null : new WebGLRenderTarget(s, s, { format: RedFormat, depthTexture: depth });
     const c = this.sun.shadow.camera;
     c.left = c.bottom = -this.shadowSize;
     c.right = c.top = this.shadowSize;
@@ -103,6 +109,9 @@ export class Environment {
     this.exposure = m.exposure;
     const tex = (m.photo && photo(m.photo)) || this.paintedSky(time === 'night' && weather === 'clear');
     tex.wrapT = ClampToEdgeWrapping;
+    // 画面では元の絵より大きく映るので、縮めた絵は要らない
+    tex.generateMipmaps = false;
+    tex.minFilter = LinearFilter;
     const dome = this.dome.material;
     dome.map?.dispose();
     dome.map = tex;
@@ -141,13 +150,13 @@ export class Environment {
       const town = new Mesh(skylineShape('near', new Color(m.ground).lerp(fog, 0.25), this.night, false), new MeshBasicMaterial({ vertexColors: true }));
       s.add(d, ground, town);
       const gen = new PMREMGenerator(this.renderer);
-      this.envMap = gen.fromScene(s, 0.004).texture;
+      this.envMap = gen.fromScene(s, 0.004);
       gen.dispose();
       for (const o of [ground, town]) {
         o.geometry.dispose();
         o.material.dispose();
       }
-      scene.environment = this.envMap;
+      scene.environment = this.envMap.texture;
       scene.environmentIntensity = m.env;
       this.hemi.intensity = m.ambient * 0.45;
     }

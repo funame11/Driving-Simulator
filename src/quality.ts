@@ -1,4 +1,4 @@
-import type { Quality } from './world/materials';
+import { memory, type Quality } from './world/materials';
 
 const MAX: Record<Quality, number> = { low: 1.25, mid: 1.5, high: 2 };
 const MIN: Record<Quality, number> = { low: 0.6, mid: 0.7, high: 0.8 };
@@ -79,7 +79,7 @@ export class AutoQuality {
   }
 
   get max() {
-    return Math.min(devicePixelRatio || 1, MAX[this.level]);
+    return Math.min(devicePixelRatio || 1, MAX[this.level] * (memory.lean ? 0.8 : 1));
   }
 
   get ratio() {

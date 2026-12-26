@@ -1,9 +1,9 @@
 import { AdditiveBlending, BufferGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, SpotLight, type Material } from 'three';
 import type { Vehicle } from '../physics/vehicle';
-import { getQuality, PHONE } from '../world/materials';
+import { getQuality, HAND, PHONE } from '../world/materials';
 import { Interior } from './interior';
 import { LAYER } from './layers';
-import { BodyFrame, carMaterial, carShape, contactShadow, dropSkin, wheelShape } from './shape';
+import { BodyFrame, carMaterial, carShape, contactShadow, dropSkin, wheelShape, type Detail } from './shape';
 
 export interface LampState {
   /** 0 消灯, 1 車幅灯, 2 ロービーム, 3 ハイビーム */
@@ -21,7 +21,7 @@ export class PlayerCar {
   readonly frame: BodyFrame;
   private wheels: Mesh[] = [];
   /** 車の絵の細かさ */
-  private detail: 1 | 2 = getQuality() === 'high' && !PHONE ? 2 : 1;
+  private detail: Detail = getQuality() === 'high' && !PHONE ? 2 : 1;
   private lamps: Record<'head' | 'tail' | 'left' | 'right' | 'back', MeshBasicMaterial>;
   private beams: SpotLight[] = [];
   private owned: Material[] = [];
@@ -127,7 +127,7 @@ export class PlayerCar {
 
   dispose() {
     this.interior.dispose();
-    if (this.detail === 2) dropSkin(this.vehicle.spec, 2);
+    if (this.detail === 2 || HAND) dropSkin(this.vehicle.spec, this.detail);
     for (const m of this.owned) m.dispose();
     for (const l of this.beams) l.dispose();
   }

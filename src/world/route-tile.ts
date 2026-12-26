@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three';
 import { box, circle, type Collider } from '../physics/ground';
 import { CARS } from '../physics/specs';
-import { Builder, linear, still, type P3 } from './builder';
+import { Builder, lend, linear, still, type P3 } from './builder';
 import { Kit, WHITE, YELLOW } from './kit';
 import { atGate } from './ayase-site';
 import { ayase } from './landmark-ayase';
@@ -103,7 +103,7 @@ function sheet(t: TileData, name: string, mat: Material, y: (x: number, z: numbe
   }
   const I = t.get(`${name}I`) as Uint16Array;
   g.setIndex(new BufferAttribute(I.slice(), 1));
-  return place(new Mesh(g, mat), t);
+  return place(new Mesh(lend(g), mat), t);
 }
 
 function place(o: Mesh, t: TileData) {
