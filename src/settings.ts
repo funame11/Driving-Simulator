@@ -1,3 +1,4 @@
+import { PLACES } from './lessons';
 import type { Quality } from './world/materials';
 
 export interface Settings {
@@ -39,7 +40,9 @@ const KEY = 'driving-simulator:v1';
 export function loadSettings(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    return { ...DEFAULTS, ...s, mirror: { ...DEFAULTS.mirror, ...s.mirror } };
+    const v: Settings = { ...DEFAULTS, ...s, mirror: { ...DEFAULTS.mirror, ...s.mirror } };
+    // 一覧にない場所が残っていたら、はじめの場所に戻す
+    return PLACES.some((p) => p.id === v.place) ? v : { ...v, place: DEFAULTS.place, spawn: 0 };
   } catch {
     return structuredClone(DEFAULTS);
   }
