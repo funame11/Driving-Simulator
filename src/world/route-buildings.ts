@@ -103,7 +103,7 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
     if (kind === HOUSE && floors === 1) parts.forEach((p, i) => wing(k, p, face, i || !tall ? 2.8 : Math.max(2.5, Math.min(3.4, tall - 1.1)), tone(roof), r, false, i ? undefined : top));
     else if (kind === HOUSE && m.w > 4.2 && m.d > 4.2) {
       house(k, m.x, m.z, m.w, m.d, face, r, { plain: plain || low, roof: tone(roof), top });
-      for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r, false, top.kind === 'flat' ? top : { ...top, rise: 0, ridge: 0, kind: top.kind === 'shed' ? 'shed' : p.w > p.d ? 'gable' : 'across' });
+      for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r, false, top.kind === 'flat' ? top : { ...top, rise: 0, ridge: 0, kind: top.kind === 'shed' ? 'shed' : p.w > p.d ? 'gable' : 'across' }, true);
       // 1階が店の家は、通りの側に店先を張り出す
       if (list.length) {
         const f = sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), 0);
@@ -242,7 +242,7 @@ function tone(c: number) {
 const WALLS = [0xe6e2d8, 0xd8d3c8, 0xcfc6b2, 0xbfc3c2, 0xe0dccf];
 
 /** 片流れの屋根の、小さな棟や物置 */
-function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => number, small = false, top?: Top) {
+function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => number, small = false, top?: Top, joined = false) {
   const f = faces(k, p.x, p.y, p.z, p.w, p.d, rot);
   const wall = small ? k.m.wall : siding(k);
   const color = pick(r, WALLS);
@@ -252,7 +252,9 @@ function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => nu
     if (top.kind === 'flat') roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(color, 0.96), false, r, false);
     else pitched(k, p.x, p.y + H, p.z, p.w, p.d, rot, {
       kind: top.kind, ridge: top.ridge, high: top.high, rise: riseOf(top, p.w, p.d, 0.4), eave: Math.min(0.45, p.w * 0.1), color: roof, mat: k.m.roof,
-      wall, wallColor: color, wallUv: (u, v) => [u / 3, (H + v) / 3], trim: dim(color, 0.7), low: getQuality() === 'low',
+      wall, wallColor: color, wallUv: (u, v) => [u / 3, (H + v) / 3], trim: dim(color, 0.7),
+      // 母屋につながった棟は、ふち板が母屋の屋根に食い込むので付けない
+      low: joined || getQuality() === 'low',
     });
     boxWindows(k, f, p, H, r);
     return;
