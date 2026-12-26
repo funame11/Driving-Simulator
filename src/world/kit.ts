@@ -303,6 +303,65 @@ export class Kit {
     }
   }
 
+  /** 車道ぎわの植え込み。角を丸くし、葉を少しはみ出させる。a から c まで。cap は、両はしをふさぐか */
+  verge(a: [number, number], c: [number, number], w: number, h: number, cap: [boolean, boolean]) {
+    const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const [ux, uz] = [(c[0] - a[0]) / len, (c[1] - a[1]) / len];
+    const low = getQuality() === 'low';
+    const n = Math.max(1, Math.round(len / (low ? 1 : 0.5)));
+    /** 断面 [横, 高さ, 明るさ] */
+    const S: P3[] = low ? [[-0.5, 0, 0.5], [-0.46, 0.78, 0.9], [0, 1, 1.1], [0.46, 0.78, 0.9], [0.5, 0, 0.5]] : [[-0.46, 0, 0.45], [-0.54, 0.45, 0.72], [-0.42, 0.86, 0.98], [0, 1, 1.12], [0.42, 0.86, 0.98], [0.54, 0.45, 0.72], [0.46, 0, 0.45]];
+    // 芯。葉の透き間から向こうが見えないようにする
+    this.b.box(this.m.foliage, (a[0] + c[0]) / 2, this.h((a[0] + c[0]) / 2, (a[1] + c[1]) / 2), (a[1] + c[1]) / 2, w * 0.8, h * 0.84, len - (cap[0] || cap[1] ? 0.08 : 0), { rot: Math.atan2(-ux, -uz), color: 0x8f9478 });
+    /** 場所だけで決まる、でこぼこ。となりの区間とつながる */
+    const bump = (x: number, z: number, k: number) => Math.sin(x * 5.1 + z * 3.7 + k * 2.1) * 0.5 + Math.sin(x * 2.3 - z * 4.9 + k) * 0.5;
+    const T = linear([0xf4f3c8, 0xffffff, 0xf7e9a8][Math.abs(Math.round(a[0] / 14) + Math.round(a[1] / 14)) % 3]);
+    const at = (d: number, j: number, k = 1): P3 => {
+      const [x, z] = [a[0] + ux * d, a[1] + uz * d];
+      const b = bump(x, z, j);
+      const o = S[j][0] * w * k * (1 + b * 0.1);
+      return [x - uz * o, this.h(x, z) + S[j][1] * h * (0.75 + 0.25 * k) * (1 + b * 0.07), z + ux * o];
+    };
+    const nor = (j: number): P3 => { const [o, v] = S[j]; const l = Math.hypot(o * 1.6, v + 0.1); return [(-uz * o * 1.6) / l, (v + 0.1) / l, (ux * o * 1.6) / l]; };
+    const shade = (j: number, b: number): P3 => { const g = S[j][2] * (1 + b * 0.12); return [T[0] * g, T[1] * g, T[2] * g]; };
+    const ring = [0];
+    for (let j = 1; j < S.length; j++) ring.push(ring[j - 1] + Math.hypot((S[j][0] - S[j - 1][0]) * w, (S[j][1] - S[j - 1][1]) * h));
+    for (let i = 0; i < n; i++) {
+      const [d0, d1] = [(len * i) / n, (len * (i + 1)) / n];
+      // はしは、少しすぼめる
+      const [k0, k1] = [cap[0] && !i ? 0.72 : 1, cap[1] && i === n - 1 ? 0.72 : 1];
+      const u = (Math.abs(a[0] * 0.37 + a[1] * 0.53) + i * 0.17) % 0.1;
+      for (let j = 0; j < S.length - 1; j++) {
+        const f = (p: number) => 0.3 + (ring[p] / ring[S.length - 1]) * 0.36;
+        const [q0, q1] = [u + 0.28, u + 0.28 + (d1 - d0) * 0.45];
+        this.b.card(this.m.leaves, [at(d0, j, k0), at(d0, j + 1, k0), at(d1, j + 1, k1), at(d1, j, k1)], [nor(j), nor(j + 1), nor(j + 1), nor(j)], [shade(j, bump(d0, j, 1)), shade(j + 1, bump(d0, j, 2)), shade(j + 1, bump(d1, j, 2)), shade(j, bump(d1, j, 1))], [[q0, f(j)], [q0, f(j + 1)], [q1, f(j + 1)], [q1, f(j)]], j === 2);
+      }
+    }
+    for (const e of [0, 1]) if (cap[e]) {
+      const d = e ? len : 0;
+      const N: P3 = [ux * (e ? 0.8 : -0.8), 0.6, uz * (e ? 0.8 : -0.8)];
+      for (let j = 0; j < (S.length - 1) / 2; j++) {
+        const q = [at(d, j, 0.72), at(d, S.length - 1 - j, 0.72), at(d, S.length - 2 - j, 0.72), at(d, j + 1, 0.72)];
+        const c2 = [j, j, j + 1, j + 1].map((p) => shade(p, 0));
+        const uv: [number, number][] = [[0.3, 0.3 + S[j][1] * 0.2], [0.55, 0.3 + S[j][1] * 0.2], [0.55, 0.3 + S[j + 1][1] * 0.2], [0.3, 0.3 + S[j + 1][1] * 0.2]];
+        if (e) { q.reverse(); c2.reverse(); uv.reverse(); }
+        this.b.card(this.m.leaves, q, [N, N, N, N], c2, uv);
+      }
+    }
+    if (low) return;
+    // 飛び出した葉
+    const r = rng(Math.round(Math.abs(a[0] * 73.1 + a[1] * 31.7) * 10) + 1);
+    for (let i = 0; i < len * 2.2; i++) {
+      const j = 1 + ((r() * (S.length - 2)) | 0);
+      const [px, py, pz] = at(r() * len, j);
+      const [g, s, t] = [r() * 6.28, 0.13 + r() * 0.09, S[j][2] * (0.95 + r() * 0.25)];
+      const [gx, gz] = [Math.cos(g) * s, Math.sin(g) * s];
+      const N = nor(j);
+      const C: P3 = [T[0] * t, T[1] * t, T[2] * t];
+      this.b.card(this.m.leaves, [[px - gx, py - s * 0.8, pz - gz], [px + gx, py - s * 0.8, pz + gz], [px + gx + N[0] * s, py + s, pz + gz + N[2] * s], [px - gx + N[0] * s, py + s, pz - gz + N[2] * s]], [N, N, N, N], [C, C, C, C], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    }
+  }
+
   /** 草むら。いくつかの板を交差させる */
   grass(x: number, z: number, s: number, r: () => number, tint: P3 = [1, 1, 1]) {
     const y = this.h(x, z) - 0.03;
@@ -458,19 +517,20 @@ export class Kit {
     this.b.poly(m, [at(-w / 2, l / 2), at(w / 2, l / 2), at(w / 2, -l / 2), at(-w / 2, -l / 2)], { uvs: [[0, 0], [1, 0], [1, 1], [0, 1]], normal: [0, 1, 0], color });
   }
 
-  /** 電柱 */
-  utilityPole(x: number, z: number, yaw: number) {
+  /** 電柱。lite は、脇道に立てる簡単な形 */
+  utilityPole(x: number, z: number, yaw: number, lite = false) {
     const y = this.h(x, z);
     const M = this.m.metal;
-    this.b.limb(this.m.solid, [x, y, z], [x, y + 11, z], 0.17, 0.115, 0xb3b0a8, 10);
+    this.b.limb(this.m.solid, [x, y, z], [x, y + 11, z], 0.17, 0.115, 0xb3b0a8, lite ? 7 : 10);
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
     const at = (o: number, h: number, f = 0): P3 => [x + o * c + f * s, y + h, z - o * s + f * c];
     for (const [h, w] of [[10.6, 0.95], [9.7, 0.8]] as const) {
       this.b.beam(M, at(-w, h, 0.13), at(w, h, 0.13), 0.075, 0x9a9d9c);
-      for (const o of [-w + 0.08, 0.32, w - 0.08]) this.b.pole(M, ...at(o, h + 0.04, 0.13), 0.045, 0.17, 0xe9e7df, 0.03, 6);
+      for (const o of [-w + 0.08, 0.32, w - 0.08]) this.b.pole(M, ...at(o, h + 0.04, 0.13), 0.045, 0.17, 0xe9e7df, 0.03, lite ? 4 : 6);
     }
-    if (getQuality() === 'low') return;
+    if (lite && getQuality() !== 'low' && Math.abs(Math.round(x + z)) % 3 === 0) this.b.pole(M, ...at(0.42, 7.9), 0.23, 0.86, 0xb9bbb7, 0.23, 9);
+    if (lite || getQuality() === 'low') return;
     // 変圧器と、足もとの黄色い板、巻き看板
     const r = rng(Math.round(Math.abs(x * 13.1 + z * 7.7) * 10) + 1);
     if (r() < 0.55) {
@@ -489,12 +549,13 @@ export class Kit {
     for (let i = 0; i < 8; i++) this.b.beam(M, at(i % 2 ? 0.12 : -0.12, 2.2 + i * 0.42), at(i % 2 ? 0.3 : -0.3, 2.2 + i * 0.42), 0.022, 0x8b8e8d, false);
   }
 
-  wires(a: [number, number], c: [number, number], yaw: number) {
+  wires(a: [number, number], c: [number, number], yaw: number, lite = false) {
     const cs = Math.cos(yaw);
     const sn = Math.sin(yaw);
     const set: [number, number, number][] = getQuality() === 'low'
       ? [[-0.85, 10.8, 0.03], [0.85, 10.8, 0.03], [0, 6.6, 0.05]]
       : [[-0.87, 10.8, 0.024], [0.32, 10.8, 0.024], [0.87, 10.8, 0.024], [-0.7, 9.9, 0.028], [0.72, 9.9, 0.028], [0.2, 7.2, 0.045], [-0.2, 6.6, 0.06], [-0.16, 6.35, 0.04], [0.22, 6.1, 0.035]];
+    if (lite && set.length > 5) set.splice(0, 9, [-0.87, 10.8, 0.024], [0.87, 10.8, 0.024], [0.72, 9.9, 0.028], [-0.2, 6.6, 0.06], [0.22, 6.1, 0.035]);
     for (const [o, h, w] of set) {
       let prev: P3 | null = null;
       const sag = 0.55 + ((o * 7.3 + h) % 1) * 0.35;

@@ -7,7 +7,7 @@ import { getQuality, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
-import { atStation, EAST, eave, POSTS, WEST } from './ayase-site';
+import { atStation, EAST, eave, POSTS, WEST, EAST_ZEBRA } from './ayase-site';
 import { overSides } from './route-over';
 import { realView, routeLatLon } from './real';
 import { NO_NAMES, parseNames } from './route-signs';
@@ -137,7 +137,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     if (e) cycle.set(e, [...(cycle.get(e) ?? []), { side: side ? -1 : 1, lane: kind === 1, from, to }]);
   }
   const plan: Plan = {
-    cycle, over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
+    cycle, poles: new Map(), over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
     nearMain: (x, z) => Math.min(200, nearest(x, z, 3).d),
     toMain: (x, z) => {
       const { d, hit } = nearest(x, z, 3);
@@ -168,7 +168,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       }
     }
   };
-  root.add(signals.buildMesh());
+  root.add(signals.buildMesh(), signals.buildWalkers());
   const poleGrid = new ColliderGrid(poles);
 
   const field = new Field(m, (x, z) => slot(x, z)?.bare(x, z) ? 0 : 1, height);
@@ -278,7 +278,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
       return out;
     },
   };
-  const walk = new WalkMap(ix, approaches, signals, grid, (x, z) => !!slots.get(key(Math.floor(x / size), Math.floor(z / size)))?.grid, (x, z, r) => net.close(x, z, r), POSTS, [EAST, WEST].map((x) => [x, eave(x)]), [-9, 0, 9].map((d) => [-1241.5 + d, 11930 - d * 0.133]));
+  const walk = new WalkMap(ix, approaches, signals, grid, (x, z) => !!slots.get(key(Math.floor(x / size), Math.floor(z / size)))?.grid, (x, z, r) => net.close(x, z, r), POSTS, [EAST, WEST].map((x) => [x, eave(x)]), [-9, 0, 9].map((d) => [EAST_ZEBRA[0] + d, EAST_ZEBRA[1] - d * 0.133]));
   let ready: Group | null = null;
   const world: World = {
     id: 'route', name: '関東の街', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 26 : 38, roam: low ? 300 : 420, far: FAR, lamps,

@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from
 import type { P3 } from './builder';
 import type { Face } from './buildings';
 import { FONT, type Kit } from './kit';
-import { canvasTexture, getQuality, type Materials } from './materials';
+import { canvasTexture, getQuality, rng, type Materials } from './materials';
 import { gunzip } from './ginza-data';
 
 /** 場所が分かる手がかり。tools/route/signs.py で作る */
@@ -347,4 +347,106 @@ export const crossFace = (name: string): Draw => (g, w, h) => {
 export const paintFace = (t: string, bg: string, fg: string): Draw => (g, w, h) => {
   fill(g, bg, w, h);
   write(g, t, w / 2, h / 2, w * 0.9, h * 0.86, fg, 800);
+};
+
+/** 丸い標識：駐車禁止と、自転車も通れる歩道 */
+export const roundFace = (kind: 'parking' | 'shared'): Draw => (g, w) => {
+  const s = w / 256;
+  g.scale(s, s);
+  const disc = (r: number, c: string) => { g.fillStyle = c; g.beginPath(); g.arc(128, 128, r, 0, 7); g.fill(); };
+  disc(127, '#fff');
+  if (kind === 'parking') {
+    disc(121, '#c8202b');
+    disc(92, '#1e4fa0');
+    g.strokeStyle = '#c8202b';
+    g.lineWidth = 27;
+    g.beginPath(); g.moveTo(60, 60); g.lineTo(196, 196); g.stroke();
+    return;
+  }
+  disc(121, '#1a58ac');
+  g.strokeStyle = g.fillStyle = '#fff';
+  g.lineCap = g.lineJoin = 'round';
+  // 大人と子ども
+  for (const [x, y, k] of [[112, 46, 1], [152, 66, 0.74]]) {
+    g.lineWidth = 11 * k;
+    g.beginPath(); g.arc(x, y, 11 * k, 0, 7); g.fill();
+    g.beginPath();
+    g.moveTo(x, y + 18 * k); g.lineTo(x, y + 52 * k); g.lineTo(x - 13 * k, y + 88 * k);
+    g.moveTo(x, y + 52 * k); g.lineTo(x + 13 * k, y + 88 * k);
+    g.moveTo(x - 19 * k, y + 44 * k); g.lineTo(x, y + 20 * k); g.lineTo(x + 19 * k, y + 44 * k);
+    g.stroke();
+  }
+  // 自転車
+  g.lineWidth = 8;
+  g.beginPath(); g.arc(88, 186, 24, 0, 7); g.moveTo(192, 186); g.arc(168, 186, 24, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(88, 186); g.lineTo(108, 154); g.lineTo(152, 154); g.lineTo(126, 186); g.lineTo(88, 186); g.moveTo(126, 186); g.lineTo(104, 146); g.moveTo(168, 186); g.lineTo(148, 142); g.lineTo(162, 140); g.stroke();
+};
+
+/** 横断歩道の標識 */
+export const crossingFace: Draw = (g, w) => {
+  g.scale(w / 256, w / 256);
+  const five = (k: number, c: string) => {
+    g.fillStyle = c;
+    g.beginPath(); g.moveTo(128, 3 + k); g.lineTo(253 - k, 98); g.lineTo(208 - k * 0.7, 253 - k); g.lineTo(48 + k * 0.7, 253 - k); g.lineTo(3 + k, 98); g.fill();
+  };
+  five(0, '#fff');
+  five(6, '#1558a8');
+  g.fillStyle = '#fff';
+  g.beginPath(); g.moveTo(128, 44); g.lineTo(210, 222); g.lineTo(46, 222); g.fill();
+  g.strokeStyle = g.fillStyle = '#1a1a1a';
+  g.lineCap = 'round';
+  g.lineWidth = 13;
+  g.beginPath(); g.arc(130, 98, 12, 0, 7); g.fill();
+  g.beginPath(); g.moveTo(130, 120); g.lineTo(127, 156); g.lineTo(106, 192); g.moveTo(127, 156); g.lineTo(150, 190); g.moveTo(107, 144); g.lineTo(130, 124); g.lineTo(152, 144); g.stroke();
+  g.lineWidth = 8;
+  for (const x of [76, 102, 128, 154, 180]) { g.beginPath(); g.moveTo(x, 206); g.lineTo(x + (x - 128) * 0.12, 215); g.stroke(); }
+};
+
+/** 自動販売機の正面。銘柄は架空で、見本の並びも作りもの */
+export const vendingFace = (v: number): Draw => (g, w, h) => {
+  g.scale(w / 240, h / 448);
+  const r = rng(61 + v * 17);
+  const pale = v === 1 || v === 3;
+  const [body, band, word] = ([['#c0302a', '#fff', '#c0302a'], ['#e6e8e7', '#2a7a4a', '#fff'], ['#2a5fa8', '#fff', '#2a5fa8'], ['#e6e8e7', '#c8502a', '#fff'], ['#2c3033', '#d8b23c', '#22262a']] as const)[v];
+  fill(g, body, 240, 448);
+  g.fillStyle = band;
+  g.fillRect(0, 6, 240, 30);
+  write(g, ['のみもの', 'つめたい', 'DRINK', 'ひとやすみ', 'COFFEE'][v], 120, 21, 200, 24, word, 900);
+  g.fillStyle = '#f6fafd';
+  g.fillRect(10, 42, 220, 206);
+  for (let j = 0; j < 3; j++) {
+    const y = 48 + j * 66;
+    for (let i = 0; i < 9; i++) {
+      const c = ['#b8352b', '#2f6db5', '#e3b23c', '#3d8c5a', '#4e3428', '#e2e0d8', '#d9722c', '#26282b'][(r() * 8) | 0];
+      const tall = r() < 0.5;
+      const x = 16 + i * 23.4;
+      g.fillStyle = c;
+      if (tall) { g.fillRect(x + 4, y, 7, 8); g.fillRect(x, y + 7, 15, 39); } else g.fillRect(x, y + 14, 15, 32);
+      g.fillStyle = 'rgba(255,255,255,.75)';
+      g.fillRect(x, y + 24, 15, 10);
+      g.fillStyle = 'rgba(255,255,255,.35)';
+      g.fillRect(x + 2, y + 15, 3, 30);
+      g.fillStyle = j === 2 && i > 4 ? '#c23a2e' : '#2b67b0';
+      g.fillRect(x, y + 50, 15, 5);
+      g.fillStyle = '#d9dee0';
+      g.fillRect(x, y + 56, 15, 6);
+    }
+  }
+  g.fillStyle = pale ? '#cfd3d2' : 'rgba(255,255,255,.14)';
+  g.fillRect(10, 256, 220, 78);
+  g.fillStyle = '#23272a';
+  g.fillRect(178, 264, 40, 26);
+  g.fillStyle = '#d2482f';
+  g.font = `700 17px ${FONT}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('130', 198, 278);
+  g.fillStyle = '#8c9294';
+  g.fillRect(186, 298, 24, 28);
+  g.fillStyle = '#16181a';
+  g.fillRect(193, 303, 10, 3);
+  g.fillStyle = '#191c1e';
+  g.fillRect(24, 352, 192, 62);
+  g.fillStyle = 'rgba(190,205,212,.35)';
+  g.fillRect(28, 356, 184, 22);
 };
