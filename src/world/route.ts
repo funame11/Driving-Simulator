@@ -197,7 +197,8 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     root.remove(s.parts.root);
     s.parts.root.traverse((o) => (o as Mesh).geometry?.dispose());
     for (const x of s.parts.own) m.drop(x);
-    field.dirty = lampsChanged = true;
+    field.changed(false);
+    lampsChanged = true;
   };
   /** (x, z) から r [m] までにかかる区画 */
   const around = (x: number, z: number, r: number) => {
@@ -263,7 +264,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
         s.work = null;
         s.grid = new ColliderGrid(s.parts!.colliders);
         s.bound = bound(s.parts!.root);
-        field.dirty = true;
+        field.changed(gap(s, x, z) < 60);
         postsAt.x = Infinity;
         if (s.parts!.lamps.length) lampsChanged = true;
       }

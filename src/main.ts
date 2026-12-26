@@ -661,6 +661,7 @@ function begin() {
       last = 0;
       return;
     }
+    if (last && !beat && quality.hold(now - last)) return;
     const raw = last ? (now - last) / 1000 : 1 / 60;
     last = now;
     if (beat) {
