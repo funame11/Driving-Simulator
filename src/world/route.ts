@@ -4,7 +4,7 @@ import { LaneNet } from '../traffic/lanes';
 import { SignalSystem } from '../traffic/signals';
 import { still, type P3 } from './builder';
 import { getQuality, mat, type Materials } from './materials';
-import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
+import { along, loadTile, parseIndex, parseRoofs, type Roofs, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
 import { atStation, EAST, eave, POSTS, WEST, EAST_ZEBRA } from './ayase-site';
@@ -57,6 +57,8 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   src.version = ix.v;
   // 名前は飾りなので、取り寄せられなくても街は作る
   const names = await src.names().then(parseNames).then((n) => (n.ref.length === ix.edges.length ? n : NO_NAMES)).catch(() => NO_NAMES);
+  // 屋根の形も、なければ平らな屋根で作る
+  const shapes: Roofs = await src.roofs().then(parseRoofs).catch(() => new Map());
   const townAt = (edge: number, s: number): [string, string] => {
     const l = names.et[edge];
     const [city = '', town = ''] = (l && names.towns[l[Math.max(0, Math.min(l.length - 1, Math.floor((s / ix.edges[edge].len) * l.length)))]])?.split('|') ?? [];
@@ -137,7 +139,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     if (e) cycle.set(e, [...(cycle.get(e) ?? []), { side: side ? -1 : 1, lane: kind === 1, from, to }]);
   }
   const plan: Plan = {
-    cycle, poles: new Map(), over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
+    cycle, poles: new Map(), roofs: shapes, over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
     nearMain: (x, z) => Math.min(200, nearest(x, z, 3).d),
     toMain: (x, z) => {
       const { d, hit } = nearest(x, z, 3);

@@ -238,6 +238,8 @@ export interface RouteSource {
   index(): Promise<Uint8Array>;
   /** 店や町や路線の名前と、街路樹 */
   names(): Promise<Uint8Array>;
+  /** 建物ごとの屋根の形 */
+  roofs(): Promise<Uint8Array>;
   /** 地図画面の下絵 */
   map(): Promise<Uint8Array>;
   bin(i: number, j: number): Promise<Uint8Array>;
@@ -284,6 +286,7 @@ export function webSource(): RouteSource {
   const src: RouteSource = {
     index: () => bytes('index.bin'),
     names: () => bytes(`names.bin?v=${src.version}`),
+    roofs: () => bytes(`roof.bin?v=${src.version}`),
     map: () => bytes(`map.bin?v=${src.version}`),
     bin: (i, j) => bytes(`${i}_${j}.bin?v=${src.version}`),
     photo: (i, j) => image(`${i}_${j}.webp?v=${src.version}`, false),
@@ -291,6 +294,16 @@ export function webSource(): RouteSource {
     wallPhoto: (i, j, small) => image(`${i}_${j}.wall.webp?v=${src.version}`, small),
   };
   return src;
+}
+
+/** 建物ごとの屋根。区画の番号から [形, 高さ, 軒, ずれ] の並びを引く（tools/route/roof.py） */
+export type Roofs = Map<string, ArrayLike<number>>;
+export async function parseRoofs(gz: Uint8Array): Promise<Roofs> {
+  const { get } = await unpack(gz);
+  const [at, all] = [get('at'), get('roof') as Uint8Array];
+  const out: Roofs = new Map();
+  for (let i = 0, n = 0; i < at.length; i += 3) out.set(`${at[i]},${at[i + 1]}`, all.subarray(n, (n += at[i + 2] * 4)));
+  return out;
 }
 
 export async function loadTile(src: RouteSource, i: number, j: number, size: number, walls = false, small = false) {
