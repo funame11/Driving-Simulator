@@ -10,6 +10,7 @@ import { onRoad } from './nav/town';
 import { AutoQuality, guessQuality } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
+import { applySecret } from './secret';
 import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
 import { Chart } from './ui/chart';
 import { h } from './ui/dom';
@@ -743,6 +744,7 @@ function begin() {
 }
 
 try {
+  await applySecret();
   await loadAssets();
   begin();
 } catch (e) {
