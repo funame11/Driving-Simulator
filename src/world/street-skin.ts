@@ -1,10 +1,68 @@
 import { DoubleSide, type Texture } from 'three';
-import { photo } from '../assets';
+import { photo, surfaces } from '../assets';
 import { canvasTexture, getQuality, glassFacade, mat, rng, shade, type Lit, type Materials } from './materials';
 import { drawGrime, drawProps, drawRooms } from './street-art';
 
-/** 壁の仕上げ */
-export const SKIN = { plaster: 0, mosaic: 1, brick: 2, panel: 3, alc: 4, concrete: 5, rib: 6, siding: 7, shutter: 8, wood: 9 } as const;
+/** 壁と屋根の仕上げ。並びは下の FINISH と同じ */
+export const SKIN = {
+  plaster: 0, mosaic: 1, brick: 2, panel: 3, alc: 4, concrete: 5, rib: 6, siding: 7, shutter: 8, wood: 9,
+  /** 吹き付け、石積み風、れんが風、波板、櫛引き、横張りの板 */
+  spray: 10, stone: 11, oldBrick: 12, tin: 13, comb: 14, plank: 15,
+  /** ここから屋根：瓦、スレート、縦の継ぎ目のある金属、折板、平たい瓦、防水した平らな屋根 */
+  kawara: 16, slate: 17, seam: 18, deck: 19, flatTile: 20, proof: 21,
+  /** 家の前の地面：砂利、れんが敷き、コンクリートの板 */
+  gravel: 22, paver: 23, slab: 24,
+} as const;
+/** 質感の絵の並び（tools/surface.py） */
+const GRAIN = { plaster: 0, spray: 1, concrete: 2, wood: 3, stone: 4, brick: 5, comb: 6, kawara: 7, flatTile: 8, slate: 9 } as const;
+interface Finish {
+  /** 質感の絵と、その横・縦の実寸 [m]、濃淡と凹凸の強さ */
+  grain: keyof typeof GRAIN; w: number; h: number; tone: number; bump: number;
+  /** ざらつき。小さいほどつやがある */
+  rough: number;
+  /** 1枚の大きさ [m] と、目地の幅・枚ごとの色むら・目地の明るさ。0 は目地なし */
+  unit: [number, number]; joint: number; vary: number; deep: number;
+  /** 色に掛ける明るさ。屋根の色は、空から見た明るい色を渡すので、暗くする */
+  light: number;
+}
+const WIDE = 400;
+const fin = (grain: Finish['grain'], w: number, h: number, tone: number, bump: number, rough: number, unit: [number, number] = [WIDE, WIDE], joint = 0, vary = 0, deep = 0.5, light = 1): Finish => ({ grain, w, h, tone, bump, rough, unit, joint, vary, deep, light });
+const FINISH: Record<keyof typeof SKIN, Finish> = {
+  plaster: fin('plaster', 2.4, 2.4, 0.9, 1.6, 0.88),
+  mosaic: fin('spray', 0.9, 0.9, 0.25, 0.3, 0.32, [0.1, 0.05], 0.006, 0.16, 0.34),
+  brick: fin('concrete', 0.8, 0.8, 0.45, 0.8, 0.62, [0.24, 0.07], 0.01, 0.26, 0.34),
+  panel: fin('concrete', 2.6, 2.6, 0.3, 0.2, 0.3, [0.6, 0.3], 0.006, 0.08),
+  alc: fin('spray', 1.1, 1.1, 0.8, 1.3, 0.8, [3, 0.6], 0.012, 0.05),
+  concrete: fin('concrete', 3.2, 3.2, 0.45, 0.7, 0.74, [1.8, 0.9], 0.008, 0.12),
+  rib: fin('concrete', 4, 4, 0.18, 0.12, 0.4, [0.15, WIDE], 0.03, 0, 0.42),
+  siding: fin('comb', 1.5, 1.5, 0.7, 0.8, 0.7, [3.03, 0.227], 0.012, 0.04),
+  shutter: fin('concrete', 3, 3, 0.25, 0.15, 0.45, [WIDE, 0.085], 0.018, 0, 0.42),
+  wood: fin('wood', 1.9, 1.9, 0.8, 1.6, 0.78),
+  spray: fin('spray', 0.7, 0.7, 0.9, 1.5, 0.92),
+  stone: fin('stone', 2.6, 1.3, 0.62, 2.2, 0.86, [3.03, 0.455], 0.006, 0.04, 0.4),
+  oldBrick: fin('brick', 1.8, 1.8, 0.62, 1.8, 0.84),
+  tin: fin('concrete', 1.7, 2.6, 0.5, 0.3, 0.52, [0.076, WIDE], 0, 0, 0.4),
+  comb: fin('comb', 1.1, 1.1, 1, 1.9, 0.84, [WIDE, 3.03], 0.012),
+  plank: fin('wood', 1.9, 1.9, 0.7, 1.7, 0.72),
+  kawara: fin('kawara', 3.4, 3.4, 0.95, 3.6, 0.5, undefined, 0, 0, 0.5, 0.3),
+  slate: fin('slate', 3.1, 3.1, 0.75, 1.6, 0.86, undefined, 0, 0, 0.5, 0.34),
+  seam: fin('concrete', 5, 7, 0.22, 0.15, 0.4, [0.42, WIDE], 0.03, 0.03, 0.3, 0.42),
+  deck: fin('concrete', 4, 6, 0.35, 0.2, 0.46, [0.5, WIDE], 0, 0, 0.4, 0.75),
+  flatTile: fin('flatTile', 3.3, 3.3, 0.9, 3, 0.6, undefined, 0, 0, 0.5, 0.36),
+  proof: fin('concrete', 4.6, 4.6, 0.6, 0.4, 0.68, [1, 12], 0.02, 0.05, 0.25, 0.62),
+  gravel: fin('spray', 0.42, 0.42, 1, 3.4, 1, [0.035, 0.03], 0.008, 0.5, 0.45),
+  paver: fin('concrete', 1.4, 1.4, 0.55, 0.9, 0.86, [0.2, 0.1], 0.006, 0.3, 0.5),
+  slab: fin('concrete', 3.6, 3.6, 0.5, 0.5, 0.9, [2.4, 2.4], 0.014, 0.07, 0.45),
+};
+/** 質感の絵の枚数 */
+const LAYERS = Object.keys(GRAIN).length;
+/** 仕上げごとの数を、シェーダーの表にする */
+const table = (name: string, pick: (f: Finish) => number[]) => {
+  const rows = Object.values(FINISH).map((f) => `vec4(${[...pick(f), 0, 0, 0].slice(0, 4).map((v) => v.toFixed(4)).join(',')})`);
+  return `const vec4 ${name}[${rows.length}] = vec4[](${rows.join(',')});`;
+};
+const TABLES = [table('GRAIN', (f) => [GRAIN[f.grain], f.w, f.h, f.tone]), table('UNIT', (f) => [...f.unit, f.joint, f.vary]), table('FEEL', (f) => [f.bump, f.rough, f.deep, f.light])].join('\n');
+
 /** 仕上げの番号は、横の座標に足して渡す [m]。1つの材質で全部の壁を描くため */
 export const STEP = 256;
 
@@ -28,46 +86,90 @@ const LINES = `
   float rim(vec2 q, vec2 span, float w, vec2 p) { vec2 g = min(q, span - q); return max(seam(g.x, w * 2.0, p.x), seam(g.y, w * 2.0, p.y)); }
   vec3 across(vec3 n) { return vec3(n.z, 0.0, -n.x); }`;
 
-function wall(m: Materials) {
+function wall(m: Materials, hand: boolean) {
   const low = getQuality() === 'low';
-  return m.own(shade(mat({ map: photo('plaster'), vertexColors: true, rough: 0.8 }), 'street-wall', {
-    head: LINES,
+  const surf = m.keep(surfaces(low || hand ? 256 : 512, LAYERS));
+  const w = m.own(shade(mat({ map: photo('plaster'), vertexColors: true, rough: 1 }), `street-wall-${low}`, {
+    uniforms: { surf: { value: surf } },
+    head: `${LINES}\n${TABLES}\nuniform mediump sampler2DArray surf;`,
     color: `
+      vec2 tilt = vec2(0.0);       // 表面の傾き（右、上）
+      float matte = 0.85;
       #ifdef USE_MAP
       {
-        int fin = int(vMapUv.x / ${STEP}.0);
+        int fin = clamp(int(vMapUv.x / ${STEP}.0), 0, ${Object.keys(FINISH).length - 1});
         vec2 q = vec2(vMapUv.x - float(fin) * ${STEP}.0, vMapUv.y);
         vec2 px = vec2(length(vec2(dFdx(vMapUv.x), dFdy(vMapUv.x))), length(vec2(dFdx(vMapUv.y), dFdy(vMapUv.y))));
-        vec2 unit = fin == 1 ? vec2(0.1, 0.05) : fin == 2 ? vec2(0.24, 0.07) : fin == 3 ? vec2(0.6, 0.3) : fin == 4 ? vec2(3.0, 0.6) : fin == 5 ? vec2(1.8, 0.9) : fin == 6 ? vec2(0.15, 400.0) : fin == 7 ? vec2(3.03, 0.227) : fin == 8 ? vec2(400.0, 0.085) : fin == 9 ? vec2(0.12, 400.0) : vec2(400.0);
-        float jw = fin == 1 ? 0.006 : fin == 2 ? 0.01 : fin == 3 ? 0.006 : fin == 4 ? 0.012 : fin == 5 ? 0.008 : fin == 6 ? 0.03 : fin == 7 ? 0.012 : fin == 8 ? 0.018 : fin == 9 ? 0.008 : 0.0;
-        float vary = fin == 1 ? 0.16 : fin == 2 ? 0.26 : fin == 3 ? 0.08 : fin == 4 ? 0.05 : fin == 5 ? 0.12 : fin == 9 ? 0.3 : fin == 7 ? 0.04 : 0.0;
-        float deep = fin == 1 || fin == 2 ? 0.34 : fin == 6 || fin == 8 ? 0.42 : 0.5;
+        vec4 gr = GRAIN[fin];
+        vec4 un = UNIT[fin];
+        vec4 feel = FEEL[fin];
+        bool roof = fin >= ${SKIN.kawara};
+        matte = feel.y;
+        vec2 unit = un.xy;
+        float jw = un.z;
         vec2 t = q / unit;
-        if (fin == 2) t.x += 0.5 * mod(floor(t.y), 2.0);
+        if (fin == ${SKIN.brick}) t.x += 0.5 * mod(floor(t.y), 2.0);
         vec2 id = floor(t);
-        vec2 e = min(fract(t), 1.0 - fract(t)) * unit;
+        vec2 f = fract(t);
+        vec2 e = min(f, 1.0 - f) * unit;
         float joint = max(seam(e.x, jw, px.x), seam(e.y, jw, px.y));
-        // 1枚が画素より小さくなる遠くでは、色のばらつきをならす
+        // 1枚が画素より小さくなる遠くでは、色のばらつきや細かい凹凸をならす
         float fine = clamp(1.6 - 2.4 * max(px.x / unit.x, px.y / unit.y), 0.0, 1.0);
-        float tone = 1.0 + (h21(id + float(fin) * 7.0) - 0.5) * vary * fine;
+        vec2 each = clamp(1.4 - 3.0 * px / unit, 0.0, 1.0);
+        float tone = 1.0 + (h21(id + float(fin) * 7.0) - 0.5) * un.w * fine;
         // 段の上のふちは明るく、下は影になる
-        if (fin == 8 || fin == 7) tone *= mix(1.0, 0.86 + 0.2 * fract(t.y), clamp(1.4 - 3.0 * px.y / unit.y, 0.0, 1.0));
-        if (fin == 6) tone *= mix(1.0, 0.88 + 0.2 * abs(fract(t.x) - 0.5) * 2.0, clamp(1.4 - 3.0 * px.x / unit.x, 0.0, 1.0));
-        if (fin == 5) {
+        if (fin == ${SKIN.shutter} || fin == ${SKIN.siding}) tone *= mix(1.0, 0.86 + 0.2 * f.y, each.y);
+        if (fin == ${SKIN.rib}) tone *= mix(1.0, 0.88 + 0.4 * abs(f.x - 0.5), each.x);
+        if (fin == ${SKIN.tin}) tone *= mix(1.0, 0.86 + 0.22 * sin(f.x * 6.2832), each.x);
+        if (fin == ${SKIN.deck}) tone *= mix(1.0, f.x > 0.12 && f.x < 0.5 ? 1.04 : f.x < 0.62 ? 0.74 : 0.92, each.x);
+        if (fin == ${SKIN.concrete}) {
           vec2 h = abs(fract(q / vec2(0.6, 0.45) + 0.5) - 0.5) * vec2(0.6, 0.45);
           joint = max(joint, clamp((0.016 - length(h)) / max(px.y, 1e-4) + 0.5, 0.0, 1.0) * 0.8 * clamp(0.03 / max(px.y, 1e-4) - 1.0, 0.0, 1.0));
         }
-        float grain = dot(texture2D(map, q * vec2(0.55, 0.55)).rgb, vec3(0.333)) / max(0.05, dot(textureLod(map, vec2(0.5), 9.0).rgb, vec3(0.333)));
-        grain = mix(1.0, grain, fin == 0 || fin == 5 ? 0.9 : fin == 4 ? 0.6 : 0.3);
+        // 縦張りの板は、横張りの絵を回して使う
+        bool turn = fin == ${SKIN.wood};
+        vec3 g = texture(surf, vec3((turn ? q.yx : q) / gr.yz, gr.x)).rgb;
+        float grain = mix(1.0, g.r * 2.0, gr.w);
+        ${low ? '' : `
+        vec2 s = (g.gb - 0.502) * 2.0 * feel.x;
+        tilt = turn ? s.yx : s;
+        // 目地のふちは、溝のほうへ傾く
+        vec2 lip = sign(f - 0.5) * clamp(1.0 - (e - jw * 0.3) / max(jw * 1.6, 1e-3), 0.0, 1.0) * step(1e-4, jw);
+        // 溝が画素より細くなる所では、傾きを消してちらつきを防ぐ
+        tilt += lip * (fin == ${SKIN.seam} ? -1.1 : 0.6) * clamp(1.7 - px / max(jw * 1.3, 1e-3), 0.0, 1.0);
+        if (fin == ${SKIN.siding}) tilt.y -= 0.04 * each.y + 0.35 * smoothstep(0.1, 0.0, f.y) * clamp(1.7 - px.y / 0.014, 0.0, 1.0);
+        if (fin == ${SKIN.shutter}) tilt.y += (f.y - 0.5) * 1.6 * each.y;
+        if (fin == ${SKIN.tin}) tilt.x -= cos(f.x * 6.2832) * 0.75 * each.x;
+        if (fin == ${SKIN.deck}) tilt.x += (step(abs(f.x - 0.06), 0.06) * -1.0 + step(abs(f.x - 0.56), 0.06)) * each.x;
+        // 薄い金属の板は、わずかに波打つ
+        if (fin == ${SKIN.seam} || fin == ${SKIN.rib}) tilt.x += (vnoise(q * vec2(2.4, 0.9)) - 0.5) * 0.07;`}
         // 雨だれと、足もとの跳ね返り
         float streak = vnoise(vec2(q.x * 3.1, q.y * 0.16 + 3.0)) ${low ? '' : '* 0.62 + vnoise(vec2(q.x * 11.0, q.y * 0.3)) * 0.38'};
-        float splash = exp(-q.y * 2.2) * (0.35 + 0.65 * vnoise(vec2(q.x * 1.7, 1.0)));
+        float splash = roof ? 0.0 : exp(-q.y * 2.2) * (0.35 + 0.65 * vnoise(vec2(q.x * 1.7, 1.0)));
         float dirt = (0.93 + 0.12 * streak) * (1.0 - 0.3 * splash);
-        diffuseColor.rgb = diffuse * vColor.rgb * tone * grain * dirt * (1.0 - joint * deep);
+        // 屋根は、日当たりや苔で、まだらに色あせる
+        if (roof) dirt *= 0.86 + 0.26 * vnoise(vWp.xz * 0.55 + 9.0);
+        diffuseColor.rgb = diffuse * vColor.rgb * tone * grain * dirt * (1.0 - joint * feel.z) * feel.w;
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.0, 0.97, 0.92), splash);
+        // 古い波板は、下のほうや継ぎ目から錆びる
+        if (fin == ${SKIN.tin}) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.085, 0.035) * grain, 0.75 * smoothstep(0.62, 0.86, vnoise(q * vec2(1.3, 0.5) + 5.0) * 0.7 + 0.45 * exp(-q.y * 0.9)));
+        matte = clamp(matte + (g.r - 0.5) * 0.3 + joint * 0.2, 0.08, 1.0);
       }
       #endif`,
+    rough: 'roughnessFactor *= matte;',
   }));
+  if (low) return w;
+  const base = w.onBeforeCompile;
+  w.onBeforeCompile = (sh, r) => {
+    base.call(w, sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {
+        vec3 flat3 = normalize(vWn);
+        vec3 right = abs(flat3.y) > 0.999 ? vec3(1.0, 0.0, 0.0) : normalize(across(flat3));
+        normal = normalize(normal + mat3(viewMatrix) * (right * tilt.x + cross(flat3, right) * tilt.y));
+      }`);
+  };
+  return w;
 }
 
 function windows(m: Materials, uniforms: Record<string, { value: unknown }>) {
@@ -237,5 +339,5 @@ export function streetSkin(m: Materials, uniforms: Record<string, { value: unkno
   });
   const props = m.own(mat({ map: art(1024, drawProps), vertexColors: true, alphaTest: 0.42, side: DoubleSide, rough: 0.8 }));
   const grime = m.own(mat({ map: art(1024, drawGrime), vertexColors: true, transparent: true, depthWrite: false, rough: 0.95, layer: 2 }));
-  return { wall: wall(m), window: windows(m, uniforms), shop: shops(m, uniforms, m.keep(art(2048, drawRooms))), props, grime };
+  return { wall: wall(m, hand), window: windows(m, uniforms), shop: shops(m, uniforms, m.keep(art(2048, drawRooms))), props, grime };
 }

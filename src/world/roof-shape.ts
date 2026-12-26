@@ -1,7 +1,9 @@
 import type { Material } from 'three';
 import type { P3 } from './builder';
 import { dim } from './buildings';
+import type { Skin } from './coat';
 import type { Kit } from './kit';
+import { SKIN, STEP } from './street-skin';
 
 /** 屋根の形。gable 切妻（棟が正面と平行） across 切妻（棟が正面と直角） hip 寄棟 shed 片流れ（奥が高い） */
 export type RoofKind = 'flat' | 'gable' | 'across' | 'hip' | 'shed';
@@ -17,8 +19,10 @@ export interface Pitch {
   /** 軒の出 [m] */
   eave: number;
   color: number;
-  /** 屋根の材質。波板なら縦の筋、瓦なら横の段 */
+  /** 屋根の材質 */
   mat: Material;
+  /** 仕上げ。あれば mat の代わりに、街並みの細かい材質で描く */
+  fin?: Skin;
   /** 妻の壁 */
   wall: Material;
   wallColor: number;
@@ -40,17 +44,22 @@ export function pitched(k: Kit, x: number, y: number, z: number, w: number, d: n
   /** 建物の向きにそろえた点。v は壁の上からの高さ、t は正面が正 */
   const at = (u: number, v: number, t: number): P3 => [x + u * c + t * s, y + v, z - u * s + t * c];
   const { eave: e, rise } = o;
+  // 1枚の絵の大きさ [m] と、仕上げの番号
+  const skin = o.fin === undefined ? null : o.fin * STEP + 20 + ((Math.abs(x * 3.7 + z * 1.9)) % 60);
+  const cover = skin === null ? o.mat : k.m.street().wall;
+  const thick = o.fin === undefined || o.fin === SKIN.kawara ? 1 : 0.55;
   const [hw, hd] = [w / 2 + e, d / 2 + e];
   type Q = [number, number, number];
   const face = (p: Q[]) => {
     const [a, b] = p;
     const [ux, uz] = [b[0] - a[0], b[2] - a[2]];
     const l = Math.hypot(ux, uz) || 1;
-    k.b.poly(o.mat, p.map((q) => at(...q)), {
+    k.b.poly(cover, p.map((q) => at(...q)), {
       color: o.color, cast: true,
       uvs: p.map((q) => {
         const run = Math.abs(((q[0] - a[0]) * uz - (q[2] - a[2]) * ux) / l);
-        return [((q[0] - a[0]) * ux + (q[2] - a[2]) * uz) / l / 3.4, Math.hypot(run, q[1] - a[1]) / 3.4];
+        const [across, up] = [((q[0] - a[0]) * ux + (q[2] - a[2]) * uz) / l, Math.hypot(run, q[1] - a[1])];
+        return skin === null ? [across / 3.4, up / 3.4] : [skin + across, up];
       }),
     });
   };
@@ -93,9 +102,9 @@ export function pitched(k: Kit, x: number, y: number, z: number, w: number, d: n
       k.b.poly(k.m.solid, [at(-hw, yb - 0.05, -hd), at(hw, yb - 0.05, -hd), at(hw, rise - 0.05, m), at(-hw, rise - 0.05, m)], { color: 0xc9c5ba });
     }
   }
-  if (r > 0.3) beam([-r, rise + 0.03, m], [r, rise + 0.03, m], 0.2, dim(o.color, 0.8));
+  if (r > 0.3) beam([-r, rise + 0.03, m], [r, rise + 0.03, m], 0.2 * thick, dim(o.color, 0.8));
   if (o.low) return;
-  if (o.kind === 'hip') for (const q of [-1, 1]) for (const t of [-1, 1]) beam([q * hw, yf + 0.02, t * hd], [q * r, rise + 0.02, 0], 0.13, dim(o.color, 0.84));
+  if (o.kind === 'hip') for (const q of [-1, 1]) for (const t of [-1, 1]) beam([q * hw, yf + 0.02, t * hd], [q * r, rise + 0.02, 0], 0.13 * thick, dim(o.color, 0.84));
   else for (const q of [-1, 1]) {
     beam([q * hw, yf - 0.04, hd], [q * hw, rise - 0.04, m], 0.16, o.trim);
     beam([q * hw, yb - 0.04, -hd], [q * hw, rise - 0.04, m], 0.16, o.trim);

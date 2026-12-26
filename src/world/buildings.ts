@@ -2,7 +2,10 @@ import type { Material } from 'three';
 import type { P3 } from './builder';
 import type { Kit } from './kit';
 import { getQuality, rng } from './materials';
+import { roofSkin, type Coat, type Paint } from './coat';
 import { pitched, riseOf, type Top } from './roof-shape';
+import { SKIN, STEP } from './street-skin';
+import { skinBox, skinQuad } from './street-build';
 
 export interface BuildingOptions {
   /** 1階を店にする [店名, 地の色, 文字の色] */
@@ -19,6 +22,8 @@ export interface BuildingOptions {
   floor?: (f: Face, w: number, h: number) => void;
   /** 屋根の形。あれば、家の正面の作りも変える */
   top?: Top;
+  /** 壁と屋根の材質 */
+  coat?: Coat;
   /** 横の壁に、階の境目の筋と小窓を足す */
   relief?: boolean;
   /** 大通りに向いた、横の壁（1 右、3 左） */
@@ -428,10 +433,15 @@ export function acUnit(k: Kit, f: Face, u: number, v: number, out: number) {
   f.quad(m, u, v + 0.02, 0.74, 0.52, out + 0.285, [0, 0, 1, 1]);
 }
 
-export function roofTop(k: Kit, x: number, y: number, z: number, w: number, d: number, rot: number, color: number, tall: boolean, r: () => number, fine: boolean) {
+export function roofTop(k: Kit, x: number, y: number, z: number, w: number, d: number, rot: number, color: number, tall: boolean, r: () => number, fine: boolean, cover?: number) {
   const S = k.m.concrete;
   const f = faces(k, x, y, z, w, d, rot);
   k.b.poly(S, [f.front.at(-w / 2, -0.35, 0), f.front.at(w / 2, -0.35, 0), f.back.at(-w / 2, -0.35, 0), f.back.at(w / 2, -0.35, 0)], { color: 0x8d8f8c, cast: true });
+  // 防水した床。色は、空から見た写真に合わせる
+  if (cover !== undefined) {
+    const a = SKIN.proof * STEP + 20;
+    k.b.poly(k.m.street().wall, [f.front.at(-w / 2, -0.33, -0.15), f.front.at(w / 2, -0.33, -0.15), f.back.at(-w / 2, -0.33, -0.15), f.back.at(w / 2, -0.33, -0.15)], { color: cover, uvs: [[a, 0], [a + w, 0], [a + w, d], [a, d]] });
+  }
   for (const [q, len] of [[f.front, w], [f.back, w], [f.left, d], [f.right, d]] as const) {
     q.box(S, 0, -0.42, len, 0.5, 0.18, dim(color, 0.92), -0.18);
     q.box(k.m.metal, 0, 0.08, len + 0.06, 0.05, 0.26, 0xb1b4b3, -0.22, false);
@@ -456,11 +466,15 @@ export function roofTop(k: Kit, x: number, y: number, z: number, w: number, d: n
 export function house(k: Kit, x: number, z: number, w: number, d: number, rot: number, r: () => number, o: BuildingOptions) {
   const y = k.h(x, z);
   const fine = getQuality() !== 'low' && !o.plain;
-  const old = r() < 0.4;
+  const old = o.coat?.old ?? r() < 0.4;
   const walls = old ? [0xd9cfb8, 0xcfc6b2, 0xe0dccf, 0xc4b59a] : [0xeeece6, 0xd8d3c8, 0xb9b4aa, 0xe6dfd0, 0x8f8a84, 0xcdd2d2];
-  const color = pick(r, walls);
-  const accent = old ? dim(color, 0.96) : pick(r, [0x5b4a3e, 0x3f444a, 0x8a6a50, dim(color, 0.8), 0xf0eee8]);
-  const M = old ? k.m.wall : siding(k);
+  const tint = pick(r, walls);
+  const color = o.coat?.up.color ?? tint;
+  const spare = old ? dim(color, 0.96) : pick(r, [0x5b4a3e, 0x3f444a, 0x8a6a50, dim(color, 0.8), 0xf0eee8]);
+  const accent = o.coat?.accent.color ?? spare;
+  const { coat } = o;
+  // 着せ方が決まっていれば、細かい部品のほかは街並みの材質で描く
+  const M = o.coat ? k.m.solid : old ? k.m.wall : siding(k);
   const per = old ? 4 : 3;
   const back = 1.1;
   const H = 5.8;
@@ -471,18 +485,32 @@ export function house(k: Kit, x: number, z: number, w: number, d: number, rot: n
   const f = faces(k, cx, y, cz, bw, bd, rot);
   const open = openings(k);
   for (const [q, len] of [[f.front, bw], [f.back, bw], [f.left, bd], [f.right, bd]] as const) {
-    q.quad(M, 0, 0, len, H, 0, [0, 0, Math.round(len / per * 2) / 2, H / per], color, true);
+    if (coat) {
+      // 1階と2階で材質が違えば、境目に帯を回す
+      const cut = coat.low === coat.up ? 0 : 2.85;
+      if (cut) {
+        skinQuad(k, q, 0, 0, len, cut, 0, coat.low.fin, coat.low.color, true);
+        q.box(k.m.metal, 0, cut - 0.06, len + 0.06, 0.12, 0.03, dim(coat.up.color, 0.8), 0, false);
+      }
+      skinQuad(k, q, 0, cut, len, H - cut, 0, coat.up.fin, color, true);
+    } else q.quad(M, 0, 0, len, H, 0, [0, 0, Math.round(len / per * 2) / 2, H / per], color, true);
     q.box(k.m.concrete, 0, 0, len + 0.04, 0.42, 0.03, 0xa9a7a0, 0, false);
   }
+  /** 壁と同じ仕上げの箱 */
+  const slab = (q: Face, u: number, v: number, w: number, h: number, depth: number, c: Paint, out = 0) => (coat ? skinBox(k, q, u, v, w, h, depth, out, c.fin, c.color) : q.box(M, u, v, w, h, depth, c.color, out));
+  const deco: Paint = coat?.accent ?? { fin: SKIN.plaster, color: accent };
   // 屋根
   const hip = r() < 0.5;
   const shed = !old && !hip && r() < 0.35;
   const top: Top = o.top ?? { kind: hip ? 'hip' : shed ? 'shed' : 'gable', rise: 0, eave: 0, ridge: 0, high: 2, real: false, frame: 1, step: null };
   const roofC = o.roof ?? (old ? pick(r, [0x9a9ea3, 0x8b8f96, 0xa66a50]) : pick(r, [0x55585c, 0x6b5a50, 0x4a4f58, 0x6f7072]));
-  if (top.kind === 'flat') roofTop(k, cx, y + H, cz, bw, bd, rot, dim(color, 0.95), false, r, false);
+  const rise = top.kind === 'flat' ? 0 : riseOf(top, bw, bd, old ? 0.46 : 0.36);
+  const run = top.kind === 'gable' ? bd / 2 : top.kind === 'across' ? bw / 2 : top.kind === 'hip' ? Math.min(bw, bd) / 2 : top.high % 2 ? bw : bd;
+  const tile = coat ? roofSkin(r, old, roofC, rise / run) : undefined;
+  if (top.kind === 'flat') roofTop(k, cx, y + H, cz, bw, bd, rot, dim(color, 0.95), false, r, false, coat && roofC);
   else pitched(k, cx, y + H, cz, bw, bd, rot, {
-    kind: top.kind, ridge: top.ridge, high: top.high, rise: riseOf(top, bw, bd, old ? 0.46 : 0.36), eave: top.kind === 'shed' ? 0.35 : 0.5, color: roofC, mat: k.m.roof,
-    wall: M, wallColor: color, wallUv: (u, v) => [u / per, (H + v) / per], trim: old ? 0x5d564e : dim(accent, 1.05), low: getQuality() === 'low',
+    kind: top.kind, ridge: top.ridge, high: top.high, rise, eave: top.kind === 'shed' ? 0.35 : 0.5, color: roofC, mat: k.m.roof, fin: tile,
+    wall: coat ? k.m.street().wall : M, wallColor: color, wallUv: (u, v) => (coat ? [coat.up.fin * STEP + 60 + u, H + v] : [u / per, (H + v) / per]), trim: old ? 0x5d564e : dim(accent, 1.05), low: getQuality() === 'low',
   });
   const F = f.front;
   const side = r() < 0.5 ? -1 : 1;
@@ -491,7 +519,7 @@ export function house(k: Kit, x: number, z: number, w: number, d: number, rot: n
     // 正面：玄関と、掃き出し窓、二階のベランダ
     const pw = bw * 0.46;
     const pu = side * (bw / 2 - pw / 2);
-    F.box(M, pu, 2.75, pw, 1.15, 0.1, accent, back - 0.12);
+    slab(F, pu, 2.75, pw, 1.15, 0.1, deco, back - 0.12);
     F.box(k.m.solid, pu, 2.6, pw, 0.2, back, dim(accent, 0.95));
     for (const q of [-1, 1]) F.box(M, pu + (q * (pw - 0.1)) / 2, 2.75, 0.1, 1.15, back - 0.1, accent);
     F.box(k.m.metal, pu, 3.9, pw + 0.04, 0.05, 0.16, 0xc3c6c6, back - 0.15, false);
@@ -507,13 +535,19 @@ export function house(k: Kit, x: number, z: number, w: number, d: number, rot: n
     const out = back - 0.1;
     const g = faces(k, cx, y, cz, bw, bd + out * 2, rot);
     const v = 2.72;
-    g.front.quad(M, 0, 0, bw, v, 0, [0, 0, bw / per, v / per], color, true);
+    const base = coat?.low;
+    if (base) skinQuad(k, g.front, 0, 0, bw, v, 0, base.fin, base.color, true);
+    else g.front.quad(M, 0, 0, bw, v, 0, [0, 0, bw / per, v / per], color, true);
     for (const e of [-1, 1]) {
       const p = [F.at((e * bw) / 2, 0, e > 0 ? out : 0), F.at((e * bw) / 2, 0, e > 0 ? 0 : out), F.at((e * bw) / 2, e > 0 ? v + 0.4 : v, e > 0 ? 0 : out), F.at((e * bw) / 2, e > 0 ? v : v + 0.4, e > 0 ? out : 0)];
-      k.b.poly(M, p, { color, cast: true, uvs: [[0, 0], [out / per, 0], [out / per, v / per], [0, v / per]] });
+      const s = base ? base.fin * STEP + 20 : 0;
+      const l = base ? 1 : per;
+      k.b.poly(base ? k.m.street().wall : M, p, { color: base?.color ?? color, cast: true, uvs: [[s, 0], [s + out / l, 0], [s + out / l, v / l], [s, v / l]] });
     }
     const w2 = bw / 2 + 0.3;
-    k.b.poly(k.m.roof, [F.at(-w2, v - 0.1, out + 0.35), F.at(w2, v - 0.1, out + 0.35), F.at(w2, v + 0.42, 0), F.at(-w2, v + 0.42, 0)], { color: roofC, cast: true, uvs: [[0, 0], [(w2 * 2) / 3.4, 0], [(w2 * 2) / 3.4, 0.45], [0, 0.45]] });
+    const e0 = tile === undefined ? 0 : tile * STEP + 20;
+    const l0 = tile === undefined ? 3.4 : 1;
+    k.b.poly(tile === undefined ? k.m.roof : k.m.street().wall, [F.at(-w2, v - 0.1, out + 0.35), F.at(w2, v - 0.1, out + 0.35), F.at(w2, v + 0.42, 0), F.at(-w2, v + 0.42, 0)], { color: roofC, cast: true, uvs: [[e0, 0], [e0 + (w2 * 2) / l0, 0], [e0 + (w2 * 2) / l0, 1.53 / l0], [e0, 1.53 / l0]] });
     k.b.poly(k.m.solid, [F.at(-w2, v - 0.14, 0), F.at(w2, v - 0.14, 0), F.at(w2, v - 0.14, out + 0.35), F.at(-w2, v - 0.14, out + 0.35)], { color: 0xb8b2a4 });
     k.b.beam(k.m.metal, F.at(-w2, v - 0.12, out + 0.38), F.at(w2, v - 0.12, out + 0.38), 0.11, 0x5d564e);
     const pu = side * (bw / 2 - Math.min(1.4, bw * 0.24));
@@ -534,7 +568,7 @@ export function house(k: Kit, x: number, z: number, w: number, d: number, rot: n
     const aw = Math.max(1.9, bw * 0.34);
     const au = side * (bw / 2 - aw / 2);
     const out = 0.45;
-    F.box(M, au, 0, aw, H - 0.05, out, accent, 0);
+    slab(F, au, 0, aw, H - 0.05, out, deco, 0);
     const G = (u: number, v: number, w: number, h: number, i: number) => F.quad(open, u, v, w, h, out + 0.03, OPEN(i));
     G(au, 0.16, Math.min(1.15, aw - 0.4), 2.2, 7);
     F.box(k.m.metal, au, 2.52, aw + 0.1, 0.1, 0.75, 0x3d4042, out);
@@ -547,8 +581,9 @@ export function house(k: Kit, x: number, z: number, w: number, d: number, rot: n
     if (cw > 2.4) {
       const bright = r() < 0.5;
       F.quad(open, cu, 2.95, Math.min(1.75, cw * 0.6), 2, 0.03, OPEN(4));
-      F.box(M, cu, 2.75, cw - 0.1, 0.14, back - 0.15, accent);
-      F.box(bright ? k.m.metal : M, cu, bright ? 2.95 : 2.89, cw - 0.1, bright ? 0.72 : 0.95, 0.06, bright ? 0xdfe3e4 : accent, back - 0.22);
+      slab(F, cu, 2.75, cw - 0.1, 0.14, back - 0.15, deco);
+      if (bright) F.box(k.m.metal, cu, 2.95, cw - 0.1, 0.72, 0.06, 0xdfe3e4, back - 0.22);
+      else slab(F, cu, 2.89, cw - 0.1, 0.95, 0.06, deco, back - 0.22);
       F.box(k.m.metal, cu, 3.86, cw - 0.06, 0.05, 0.1, 0xb9bcbc, back - 0.24, false);
       for (const e of [-1, 1]) F.box(bright ? k.m.metal : M, cu + e * (cw / 2 - 0.08), 2.89, 0.06, 0.95, back - 0.2, bright ? 0xc9cdce : accent);
     }
@@ -557,10 +592,10 @@ export function house(k: Kit, x: number, z: number, w: number, d: number, rot: n
     const gw = Math.min(2.9, bw * 0.55);
     const gu = side * (bw / 2 - gw / 2);
     const out = back - 0.1;
-    F.box(M, 0, 2.7, bw, H - 2.72, out, accent, 0);
+    slab(F, 0, 2.7, bw, H - 2.72, out, deco, 0);
     const G = (u: number, v: number, w: number, h: number, i: number) => F.quad(open, u, v, w, h, out + 0.03, OPEN(i));
     F.quad(open, gu, 0.05, gw - 0.3, 2.35, 0.04, OPEN(3));
-    for (const e of [-1, 1]) F.box(M, e * (bw / 2 - 0.14), 0, 0.28, 2.72, 0.28, accent, out - 0.28);
+    for (const e of [-1, 1]) slab(F, e * (bw / 2 - 0.14), 0, 0.28, 2.72, 0.28, deco, out - 0.28);
     F.quad(open, -side * (gw / 2), 0.16, Math.min(1.1, bw - gw - 0.4), 2.2, 0.03, OPEN(7));
     const n = Math.max(1, Math.round(bw / 2.6));
     for (let i = 0; i < n; i++) G(((i + 0.5) / n - 0.5) * bw, r() < 0.5 ? 3.75 : 3.3, r() < 0.4 ? 0.8 : 1.6, r() < 0.5 ? 1.2 : 1.6, r() < 0.5 ? 0 : 1);
