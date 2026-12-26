@@ -7,6 +7,7 @@ from shapely.strtree import STRtree
 from area import *
 from graph import MAJOR,flyover
 from height import STEP
+from landmark import WHOLE
 CLEAR={'m':7.0,'r':7.0,'f':5.6}      # 下の道の面から、上の物の面まで（桁の厚みを含む）[m]
 UP={'1':8.5,'2':10.5,'3':13.0,'4':15.0}
 def structures(nd,wy,E,HT,road,park=None):
@@ -16,7 +17,7 @@ def structures(nd,wy,E,HT,road,park=None):
     for w,(t,ns) in wy.items():
         h=t.get('highway');br=t.get('bridge') not in(None,'no');kind=None
         if h in('motorway','motorway_link') or w in fly:kind='m'
-        elif t.get('railway') in('rail','light_rail') and br:kind='r'
+        elif t.get('railway') in('rail','light_rail','subway') and br and t.get('service') not in('crossover','siding','yard'):kind='r'
         elif h in('footway','steps') and any(i in nd for i in ns):kind='f'
         if kind is None or t.get('tunnel') not in(None,'no') or any(i not in nd for i in ns) or len(ns)<2:continue
         # 範囲に入っているところだけを残す
@@ -112,6 +113,16 @@ def structures(nd,wy,E,HT,road,park=None):
                     break
                 u+=gap
         res.append(dict(k='s' if o['steps'] else o['kind'],w=round(o['w'],1),x=np.round(P[:,0],1).tolist(),z=np.round(P[:,1],1).tolist(),h=np.round(H,2).tolist(),f=wall,p=pier))
+    # 手で作る駅の中の線路は、ここでは作らない
+    for r in [r for r in res if r['k']=='r']:
+        ok=[not WHOLE.contains(Point((a+b)/2,(c+d)/2)) for a,b,c,d in zip(r['x'],r['x'][1:],r['z'],r['z'][1:])]
+        if all(ok):continue
+        k=res.index(r);res.pop(k);o=out.pop(k);i=0
+        while i<len(ok):
+            j=i
+            while j<len(ok) and ok[j]:j+=1
+            if j>i:out.append(o);res.append({**r,'x':r['x'][i:j+1],'z':r['z'][i:j+1],'h':r['h'][i:j+1],'f':r['f'][i:j],'p':[c for c in r['p'] if not WHOLE.contains(Point(c[:2])) and min(np.hypot(np.array(r['x'][i:j+1])-c[0],np.array(r['z'][i:j+1])-c[1]))<8]})
+            i=j+1
     # 高速道路の出入り口が、走る道の車道に重なるところは、低くなった先を描かない
     car=[LineString(e['C']).buffer(float(np.median(e['car']))/2+.3,cap_style=2) for e in E];ct=STRtree(car);cut=[]
     for o,r in zip(out,res):

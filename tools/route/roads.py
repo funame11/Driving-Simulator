@@ -6,6 +6,7 @@ from shapely.strtree import STRtree
 import shapely
 from geo import *
 from area import AREA,BAND,TILE,TILES,bands,near
+from landmark import STATION
 def layers(clip):
     """clip にかかる地図の線と面。座標は [m]"""
     x0,z0,x1,z1=clip.bounds;A=merc(*lonlat(x0,z0),16);B=merc(*lonlat(x1,z1),16);out={k:[] for k in('RdEdg','RdCL','BldA','WA','WL','Anno')}
@@ -35,7 +36,9 @@ def ground(p):
 def faces(L,clip):
     """道路の縁の線で囲まれた面のうち、中心線の通るところが道路"""
     ed=[g for g,p in L['RdEdg'] if p['vt_code'] in(2201,2203)]
-    cl=[(g,p) for g,p in L['RdCL'] if ground(p)]
+    cl=[(g,p) for g,p in L['RdCL'] if ground(p)];bl=[g for g,p in L['BldA'] if p['vt_code']!=3111 and g.area>8];bt=STRtree(bl)
+    # 国土地理院の道幅の分だけの、細いほうの面。建物のある区画へもれたところで使う
+    slim=lambda hit,f,bl_:unary_union([g.buffer(max(1.8,min(3000,p.get('vt_width',400))/200),cap_style=2) for g,p in hit]).intersection(f).difference(unary_union(bl_))
     ed=[shapely.set_precision(g,.05) for g in ed];tree=STRtree([g for g,_ in cl]);out=[];x0,z0,x1,z1=clip.bounds;G=48
     # 線の切れ目から面がもれても広がらないように、升目で区切って調べる。升目の角で落ちる分は、ずらした升目で拾う
     for o in(0,G/2):
@@ -43,11 +46,14 @@ def faces(L,clip):
         for f in polygonize(unary_union(ed+[clip.exterior]+grid)):
             hit=[cl[i] for i in tree.query(f)];n=[(g.intersection(f).length,min(3000,p.get('vt_width',400))/100) for g,p in hit]
             if sum(l for l,_ in n)<1 or f.area>sum(l*(w*1.5+5) for l,w in n)+60:continue
-            out.append(f)
+            # 建物が大きくかかる面は、道の縁の線が途切れて、となりの敷地までもれている
+            bl_=[bl[i] for i in bt.query(f,'intersects')];wet=sum(b.intersection(f).area for b in bl_)
+            out.append(slim(hit,f,bl_) if wet>max(6,f.area*.02) else f)
     # 縁の線が途切れて面がもれたところは、中心線と道幅でおさえる
     wide=unary_union([g.buffer(min(30,max(4,p.get('vt_width',400)/100))/2+7,cap_style=1) for g,p in cl])
     core=unary_union([g.buffer(max(1.6,p.get('vt_width',400)/200*.8),cap_style=2) for g,p in cl])
-    R=unary_union(out).intersection(wide).union(core).buffer(.3,join_style=2).buffer(-.3,join_style=2)
+    solid=unary_union([b for b in bl]) if bl else Polygon()
+    R=unary_union(out).intersection(wide).difference(solid.difference(core)).union(core).buffer(.3,join_style=2).buffer(-.3,join_style=2)
     return R.intersection(clip)
 def missing(R):
     """できたばかりで国土地理院の地図にまだない幹線を、OpenStreetMap の線から補う"""
@@ -66,7 +72,7 @@ def missing(R):
             if t.get('oneway')=='yes':q=unary_union([g.buffer(2.6,cap_style=2),g.buffer(-6.4,single_sided=True)])
             else:q=g.buffer(6.2 if t['highway']=='trunk' else 5,cap_style=2)
             add.append(q);print('missing',w,t['highway'],t.get('name'),round(g.length))
-    return unary_union([R]+add)
+    return unary_union([R]+add),unary_union(add)
 def band(k):
     x0,z0,x1,z1=AREA.buffer(40).bounds;c=box(x0,k*BAND-60,x1,(k+1)*BAND+60).intersection(AREA.buffer(40))
     if c.is_empty:return None
@@ -76,5 +82,5 @@ def band(k):
 if __name__=='__main__':
     import time;from concurrent.futures import ProcessPoolExecutor;t=time.time();z0,z1=AREA.bounds[1::2]
     with ProcessPoolExecutor(4) as ex:Q=[q for q in ex.map(band,range(int((z0-40)//BAND),int((z1+40)//BAND)+1)) if q]
-    R=missing(unary_union([q[0] for q in Q]));W=merge([g for q in Q for g in q[2]]);B=[b for q in Q for b in q[1]];print('road',round(R.area),'bldg',len(B),'water',len(W),round(time.time()-t,1),'s')
-    pickle.dump(dict(R=R,B=B,W=W,CL=[c for q in Q for c in q[3]],WL=[c for q in Q for c in q[4]]),open(D+'/faces.pkl','wb'))
+    R,new=missing(unary_union([q[0] for q in Q]).difference(STATION));W=merge([g for q in Q for g in q[2]]);B=[b for q in Q for b in q[1]];print('road',round(R.area),'bldg',len(B),'water',len(W),round(time.time()-t,1),'s')
+    pickle.dump(dict(R=R,new=new,B=B,W=W,CL=[c for q in Q for c in q[3]],WL=[c for q in Q for c in q[4]]),open(D+'/faces.pkl','wb'))

@@ -1,12 +1,15 @@
 import { box, type Collider } from '../physics/ground';
 import type { P3 } from './builder';
-import { dim, faces, FRONT, house, mansion, OPEN, openings, pick, roofTop, shopfronts, siding, tiles } from './buildings';
+import { dim, faces, FRONT, house, OPEN, openings, pick, roofTop, shopfronts, siding } from './buildings';
 import type { Kit } from './kit';
 import { getQuality, rng } from './materials';
 import type { TileData, XZ } from './route-data';
-import { crown, frontage, placeTower, relief, sideColor, towerSpot, type Tower } from './route-front';
+import { crown, placeTower, sideColor, towerSpot, type Tower } from './route-front';
 import { blade, type TileSigns, type Tenant } from './route-signs';
 import { nearKit } from './route-walls';
+import { apartment, facade, flank, grime, listOf, lookOf, roofGear, skinQuad, stain, type Look, type Skin } from './street-build';
+import { storefront } from './street-front';
+import { SKIN } from './street-skin';
 
 const [HOUSE, SHED, CANOPY, FLAT, SHOP, WORKS, SCHOOL, STATION, BLOCK, STORE] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -32,6 +35,7 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
   const paints = new Map(Array.from(own ?? [], (b, i): [number, number] => [b, (C![i * 3] << 16) | (C![i * 3 + 1] << 8) | C![i * 3 + 2]]));
   const A = t.get('bldg');
   const RC = t.get('rect');
+  const vacant = neighbours(t, A, RC);
   let at = 0;
   for (let n = 0; n * 9 < A.length; n++) {
     const a = n * 9;
@@ -75,7 +79,8 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
     const y = k.h(m.x, m.z);
     for (const p of parts) p.y = y;
     ground.set(n, y);
-    const plain = far > 75 || getQuality() === 'low';
+    const low = getQuality() === 'low';
+    const plain = far > (low ? 45 : 75);
     const name = t.names[n] ?? '';
     // 大通りに向いた面。すぐ前が歩道なら、1階を通りの顔にする
     const [ux, uz] = [main.x - m.x, main.z - m.z];
@@ -83,18 +88,23 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
     const gap = Math.abs(ux * Math.sin(face + (turn * Math.PI) / 2) + uz * Math.cos(face + (turn * Math.PI) / 2)) - (turn % 2 ? m.w : m.d) / 2 - main.edge;
     const street = far < 60 && gap < 11 ? turn : -1;
     if (street >= 0 || list.length) fronts.push([m.x, m.z]);
-    const dress: Dress = { sheet, list, street };
+    const dress: Dress = {
+      sheet, list, street, plain, room: Math.max(0, gap),
+      clear: (f) => (u) => [-1.7, 0, 1.7].every((e) => [0.5, 1.5].every((o) => { const [a, , b] = f.at(u + e, 0, o); return t.kindAt(a, b) !== 1 && vacant(a, b); })),
+    };
     const spot = towerSpot(list, m.x, m.z, main);
     if (spot) towers.push(spot);
     if (kind === HOUSE && floors === 1) parts.forEach((p, i) => wing(k, p, face, i || !tall ? 2.8 : Math.max(2.5, Math.min(3.4, tall - 1.1)), tone(roof), r));
     else if (kind === HOUSE && m.w > 4.2 && m.d > 4.2) {
-      house(k, m.x, m.z, m.w, m.d, face, r, { plain, roof: tone(roof) });
+      house(k, m.x, m.z, m.w, m.d, face, r, { plain: plain || low, roof: tone(roof) });
       for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r);
       // 1階が店の家は、通りの側に店先を張り出す
       if (list.length) {
         const f = sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), 0);
         f.box(k.m.wall, 0, 0, m.w - 0.3, 3.5, 0.35, 0xe2ddd0, 0);
-        frontage(k, sheet, sideOf(faces(k, m.x, m.y, m.z, m.w, m.d + 0.7, face), 0), m.w - 0.4, 3.45, 5.6, list, r);
+        const q = sideOf(faces(k, m.x, m.y, m.z, m.w, m.d + 0.7, face), 0);
+        apron(k, t, q, m.w - 0.4, street === 0 ? gap : 2);
+        storefront(k, sheet, q, m.w - 0.4, 3.45, 5.6, list, r, { fin: SKIN.plaster, color: 0xe2ddd0, dig: 0, plain, room: street === 0 ? gap : 0.7 });
       }
     } else if (kind === FLAT && Math.max(m.w, m.d) > 5 && Math.min(m.w, m.d) > 4.2) {
       const long = m.w >= m.d ? { ...m, rot: face } : { ...m, w: m.d, d: m.w, rot: face + Math.PI / 2 };
@@ -103,25 +113,31 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
       const side = (at - (long.rot === face ? 0 : 1) + 8) % 4;
       const shops = !Number.isNaN(side);
       const tint = paint ?? sideColor(r);
-      mansion(k, long.x, long.z, long.w, long.d, floors, long.rot, r, {
-        plain, home: !(shops && side === 0), wall: paint, relief: far < 90, street: side,
-        floor: (f, w, h) => frontage(k, sheet, f, w, h, floors * 3, list, r, list.length ? 1.05 : 0, false),
+      const f = faces(k, long.x, m.y, long.z, long.w, long.d, long.rot);
+      const look = lookOf(rng(seed + 5), tint, floors);
+      apartment(k, long.x, long.z, long.w, long.d, long.rot, r, {
+        floors, plain, color: paint, open: shops ? side : -1, street: side, clear: (i) => dress.clear(sideOf(f, i)),
+        shop: (q, w, h) => {
+          // ベランダの下の店は、看板をベランダの先まで出す
+          apron(k, t, q, w, street >= 0 ? gap : 2);
+          storefront(k, sheet, q, w, h, floors * 3, list, r, { ...look, dig: side ? 1.2 : 0.35, lead: !side && list.length ? 1.05 : 0, blades: !!side, plain, room: street >= 0 ? gap + (side ? 0 : 1.2) : 0.7 });
+        },
+      }, (x, y, z, w, d, c) => {
+        roofTop(k, x, y, z, w, d, long.rot, dim(c, 0.9), floors >= 4, r, !plain);
+        if (!plain) roofGear(k, faces(k, x, m.y, z, w, d, long.rot), w, d, y - m.y, r);
       });
-      if (shops) {
-        const f = faces(k, long.x, m.y, long.z, long.w, long.d, long.rot);
-        if (side) frontage(k, sheet, sideOf(f, side), side % 2 ? long.d - 1.25 : long.w, 3.1, floors * 3, list, r);
-        else if (list.length) frontBlade(k, sheet, f.front, long.w, floors * 3, list);
-      }
+      if (shops && !side && list.length) frontBlade(k, sheet, f.front, long.w, floors * 3, list);
       for (const p of parts.slice(1)) {
-        const f = hall(k, p, face, floors * 3 + 0.2, tint, r);
-        [f.front, f.right, f.back, f.left].forEach((q, i) => relief(k, q, i % 2 ? p.d : p.w, floors * 3 + 0.2, floors, tint, r, true));
+        const H = floors * 3 + 0.2;
+        const g = shell(k, p, face, H, look, r);
+        for (const [q, len] of listOf(g, p.w, p.d)) flank(k, q, len, H, floors, look, r, plain, () => false);
       }
-    } else if (kind === SHOP) shop(k, parts, face, r, name, far < 90 && !list.length ? pick(r, PLAIN) : null, tall, dress);
+    } else if (kind === SHOP) shop(k, t, parts, face, r, name, far < 90 && !list.length ? pick(r, PLAIN) : null, tall, dress);
     else if (kind === WORKS) {
       const H = works(k, parts, face, r, tone(roof), tall);
       if (list.length) crown(sheet, faces(k, m.x, m.y, m.z, m.w, m.d, face).front, m.w, H, list[0]);
     }
-    else if (kind === BLOCK || kind === STORE || kind === FLAT) yield* block(k, parts, face, floors, tall, kind === STORE, name, r, paint, dress);
+    else if (kind === BLOCK || kind === STORE || kind === FLAT) yield* block(k, t, parts, face, floors, tall, kind === STORE, name, r, paint, dress);
     else if (kind === SCHOOL) {
       school(k, parts, face, floors, r);
       if (list.length) crown(sheet, sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), Math.max(0, turn)), turn % 2 ? m.d : m.w, floors * 3.5 + 0.7, list[0]);
@@ -138,10 +154,66 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
   }
 }
 
-interface Dress { sheet: TileSigns; list: Tenant[]; street: number }
+interface Dress {
+  sheet: TileSigns;
+  list: Tenant[];
+  street: number;
+  plain: boolean;
+  /** 通りまでの空き [m] */
+  room: number;
+  /** その面の前に、外階段を置ける空きがあるか */
+  clear: (f: Faces['front']) => (u: number) => boolean;
+}
 type Faces = ReturnType<typeof faces>;
 /** 0 正面 1 右 2 裏 3 左 */
 const sideOf = (f: Faces, i: number) => [f.front, f.right, f.back, f.left][((i % 4) + 4) % 4];
+
+/** その点に、ほかの建物がないか */
+function neighbours(t: TileData, A: ArrayLike<number>, RC: ArrayLike<number>) {
+  const C = 16;
+  const cells = new Map<number, number[]>();
+  const list: number[][] = [];
+  let at = 0;
+  for (let a = 0; a < A.length; a += 9) {
+    const [x, z, rot] = [t.x0 + A[a] / 100, t.z0 + A[a + 1] / 100, A[a + 2] / 5000];
+    const [c, s] = [Math.cos(rot), Math.sin(rot)];
+    for (let i = A[a + 4] >> 3; i > 0; i--, at += 4) {
+      const [cx, cz, hw, hd] = [RC[at] / 50, RC[at + 1] / 50, RC[at + 2] / 100, RC[at + 3] / 100];
+      const [px, pz, R] = [x + cx * c + cz * s, z - cx * s + cz * c, Math.hypot(hw, hd)];
+      list.push([px, pz, c, s, hw, hd]);
+      for (let u = Math.floor((px - R) / C); u <= (px + R) / C; u++) for (let v = Math.floor((pz - R) / C); v <= (pz + R) / C; v++) {
+        const key = u * 65536 + v;
+        const l = cells.get(key);
+        if (l) l.push(list.length - 1);
+        else cells.set(key, [list.length - 1]);
+      }
+    }
+  }
+  return (x: number, z: number) => !cells.get(Math.floor(x / C) * 65536 + Math.floor(z / C))?.some((i) => {
+    const [px, pz, c, s, hw, hd] = list[i];
+    const [dx, dz] = [x - px, z - pz];
+    return Math.abs(dx * c - dz * s) < hw + 0.15 && Math.abs(dx * s + dz * c) < hd + 0.15;
+  });
+}
+
+/** 店の前の、道までのコンクリートの敷地。from は、壁からの始まり */
+function apron(k: Kit, t: TileData, f: Faces['front'], w: number, room: number) {
+  const D = Math.min(7, room + 0.25);
+  if (D < 0.4 || getQuality() === 'low') return;
+  const [n, m] = [Math.max(1, Math.round(w / 2.4)), Math.max(1, Math.round(D / 2.4))];
+  const P = (u: number, o: number): P3 => { const [x, , z] = f.at(u, 0, o); return [x, k.h(x, z) + 0.022, z]; };
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
+    const [u0, u1] = [(i / n - 0.5) * w, ((i + 1) / n - 0.5) * w - 0.015];
+    const [o0, o1] = [(D * j) / m, (D * (j + 1)) / m - 0.015];
+    const pts = [P(u0, o1), P(u1, o1), P(u1, o0), P(u0, o0)];
+    if (pts.some(([x, , z]) => t.kindAt(x, z) === 1)) continue;
+    const v = Math.abs(Math.sin(pts[0][0] * 12.9 + pts[0][2] * 78.2));
+    k.b.poly(k.m.gutter, pts, { color: dim(0x9a978f, 0.9 + v * 0.16), normal: [0, 1, 0] });
+    const [cx, , cz] = f.at((u0 + u1) / 2, 0, (o0 + o1) / 2);
+    if (v < 0.62) stain(k, v < 0.2 ? 'gum' : v < 0.34 ? 'stain0' : v < 0.46 ? 'crack1' : v < 0.54 ? 'oil' : 'gum', cx, cz, v * 20, 2.1, 2.1, 0.03, k.h);
+  }
+  t.paved.push([...P(0, D / 2), w / 2 + 1, D / 2 + 1, f.rot]);
+}
 
 /** ベランダのある面では、縦の看板だけをベランダの外へ出す */
 function frontBlade(k: Kit, sheet: TileSigns, f: Faces['front'], w: number, top: number, list: Tenant[]) {
@@ -191,18 +263,38 @@ function hall(k: Kit, p: Part, rot: number, H: number, color: number, r: () => n
   return f;
 }
 
+/** 平らな屋根の棟を、細かい仕上げの壁で作る。open の面は、下から cut [m] までを店のためにあけておく */
+function shell(k: Kit, p: Part, rot: number, H: number, o: Look | { fin: Skin; color: number }, r: () => number, open = -1, cut = 0, plain = true) {
+  const f = faces(k, p.x, p.y, p.z, p.w, p.d, rot);
+  listOf(f, p.w, p.d).forEach(([q, len], i) => {
+    const v = i === open ? cut : 0;
+    skinQuad(k, q, 0, v, len, H - v, 0, o.fin, o.color, true);
+  });
+  roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(o.color, 0.96), false, r, false);
+  if (!plain) roofGear(k, f, p.w, p.d, H, r);
+  return f;
+}
+
 /** 国道沿いの店 */
-function shop(k: Kit, parts: Part[], rot: number, r: () => number, name: string, board: [string, string, string] | null, tall: number, { sheet, list }: Dress) {
+function shop(k: Kit, t: TileData, parts: Part[], rot: number, r: () => number, name: string, board: [string, string, string] | null, tall: number, { sheet, list, street, plain, room }: Dress) {
   const m = parts[0];
   const H = tall ? Math.max(3.8, Math.min(16, tall)) : m.w * m.d > 500 ? 6.4 + r() * 1.6 : 4.3 + r() * 0.9;
   const base = pick(r, [0xefece4, 0xe3ddd0, 0xd5d8d8, 0xf2f0ea, 0xc9bda8]);
+  const fin = pick(r, [SKIN.siding, SKIN.rib, SKIN.alc, SKIN.panel, SKIN.plaster]);
   const [bg, fg] = COLORS[name] ?? [pick(r, ['#b9482f', '#2c5c8a', '#3f7a52', '#6a5747', '#c98a2b']), '#fff'];
   const accent = parseInt(bg.slice(1), 16);
+  const look: Look = { ...lookOf(r, base, 2), fin, color: base };
   parts.forEach((p, i) => {
-    const f = hall(k, p, rot, i ? Math.min(H, 4.2) : H, base, r, siding(k));
+    const h = Math.min(H - 0.15, 3.9);
+    const f = shell(k, p, rot, i ? Math.min(H, 4.2) : H, { fin, color: base }, r, !i && list.length ? 0 : -1, h, plain);
+    // 背の高い店は、上の階に窓を付ける
+    const rows = Math.round(H / 3.4);
+    if (!i && H > 6.4 && m.w * m.d < 450) listOf(f, p.w, p.d).forEach(([q, len], j) => (j === street || !j ? facade(k, q, len, H, rows, look, r, 1, plain) : flank(k, q, len, H, rows, look, r, plain, () => false)));
+    else if (!plain) for (const [q, len] of listOf(f, p.w, p.d)) for (let u = -len / 2 + 2; u < len / 2 - 1; u += 4) if (r() < 0.7) grime(k, q, 'drip1', u, (i ? Math.min(H, 4.2) : H) - 2.4, 4, 2.3);
     if (i) return;
     if (list.length) {
-      frontage(k, sheet, f.front, m.w, Math.min(H - 0.15, 3.9), H, list, r, 0.1);
+      apron(k, t, f.front, m.w, street === 0 ? room : 2.5);
+      storefront(k, sheet, f.front, m.w, h, H, list, r, { fin, color: base, dig: 1.2, plain, room: street === 0 ? room : 1 });
       return;
     }
     // 正面：ガラスと入口、ひさし、看板
@@ -269,46 +361,36 @@ function works(k: Kit, parts: Part[], rot: number, r: () => number, roof: number
 }
 
 /** 事務所や3階建ての家など、平らな屋根の箱型の建物。store なら1階が店 */
-function* block(k: Kit, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number, paint: number | undefined, { sheet, list, street }: Dress): Generator<void> {
-  const len0 = (p: Part, j: number) => (j % 2 ? p.d : p.w);
-  const color = paint ?? sideColor(r);
-  const wall = pick(r, [k.m.wall, siding(k), tiles(k), tiles(k)]);
-  const open = openings(k);
-  // 横に長い窓の並ぶ事務所と、窓が1つずつの建物
-  const strip = Math.max(floors, tall / 4) > 2 && r() < 0.4;
+function* block(k: Kit, t: TileData, parts: Part[], rot: number, floors: number, tall: number, store: boolean, name: string, r: () => number, paint: number | undefined, { sheet, list, street, plain, room, clear }: Dress): Generator<void> {
+  const look = lookOf(r, paint ?? sideColor(r), Math.max(floors, tall / 4));
   for (const [i, p] of parts.entries()) {
     const H = tall ? Math.max(3, tall - 0.4) * (i && p.w * p.d < 40 ? 0.75 : 1) : floors * 3.1 + 0.5;
     // 階数の記録が高さと合わない建物は、高さから数える
     const n = H / floors > 4.6 ? Math.round(H / 3.5) : Math.max(1, Math.min(floors, Math.round(H / 2.7)));
     const fh = H / n;
-    const f = hall(k, p, rot, H, color, r, wall);
     // 店の入る面。名前のある施設の向き、なければ大通りの向き
     const face = i ? -1 : list.length ? 0 : street >= 0 ? street : store ? 0 : -1;
-    for (const [j, q] of [f.front, f.right, f.back, f.left].entries()) {
+    const cut = Math.min(fh, 3.6);
+    const f = shell(k, p, rot, H, look, r, face, cut, plain);
+    for (const [j, [q, len]] of listOf(f, p.w, p.d).entries()) {
       // 大きな建物は、1面ずつ作る
-      if (len0(p, j) * H > 250) yield;
-      const len = len0(p, j);
-      const row = j === face;
-      const show = row || j === street;
-      if (strip && show && n > 1) {
-        for (let v = row ? 1 : 0; v < n; v++) {
-          const c = Math.max(1, Math.round((len - 0.8) / 1.9));
-          for (let u = 0; u < c; u++) q.quad(open, ((u + 0.5) / c - 0.5) * (len - 0.8), v * fh + 0.85, (len - 0.8) / c - 0.04, 1.5, 0.035, OPEN(r() < 0.6 ? 0 : 1));
-          q.box(k.m.wall, 0, v * fh - 0.1, len + 0.08, 0.3, 0.1, dim(color, 0.86), 0, false);
-        }
-      } else relief(k, q, len, H, n, color, r, true, row ? 1 : 0, show);
-      if (!row) continue;
-      if (list.length || !name || j) {
-        frontage(k, sheet, q, len, Math.min(fh, 3.5), H, list, r);
+      if (len * H > 200) yield;
+      if (j !== face) {
+        if (j === street) facade(k, q, len, H, n, look, r, 0, plain);
+        else flank(k, q, len, H, n, look, r, plain, clear(q));
         continue;
       }
-      const w = p.w * 0.86;
-      const m = Math.max(1, Math.round(w / 6));
-      for (let u = 0; u < m; u++) q.quad(shopfronts(k), ((u + 0.5) / m - 0.5) * w, 0.06, w / m - 0.25, Math.min(2.5, fh - 0.6), 0.05, FRONT(0, w / m - 0.25, r));
+      if (n > 1) facade(k, q, len, H, n, look, r, 1, plain);
+      yield;
+      const free = j === street ? room : 1;
+      apron(k, t, q, len, j === street ? room : 2);
+      storefront(k, sheet, q, len, cut, H, list, r, { fin: look.fin, color: look.color, plain, room: free });
+      if (list.length || !name) continue;
       const [bg, fg] = COLORS[name] ?? [pick(r, ['#b9482f', '#2c5c8a', '#3f7a52', '#6a5747', '#ece8dc']), '#fff'];
-      q.box(k.m.metal, 0, fh - 0.5, w, 0.6, 0.35, parseInt(bg.slice(1), 16));
-      const [px, py, pz] = q.at(0, fh - 0.47, 0.37);
-      k.plate(name, bg, fg, px, py, pz, rot, Math.min(w * 0.7, name.length * 0.6), 0.52);
+      const w = len * 0.86;
+      q.box(k.m.metal, 0, cut - 0.6, w, 0.6, 0.2, parseInt(bg.slice(1), 16));
+      const [px, py, pz] = q.at(0, cut - 0.57, 0.22);
+      k.plate(name, bg, fg, px, py, pz, q.rot, Math.min(w * 0.7, name.length * 0.6), 0.52);
     }
   }
 }

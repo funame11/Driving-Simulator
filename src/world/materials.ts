@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { photo } from '../assets';
 import { SignSheet } from './sign-sheet';
+import { streetSkin, type StreetSkin } from './street-skin';
 
 // 消えているライトや、光の届かない所の計算を飛ばす。前照灯を消していても、重くならない
 ShaderChunk.lights_pars_begin = ShaderChunk.lights_pars_begin.replace(/(void getSpotLightInfo\([^)]*\) \{)/, `$1
@@ -122,7 +123,7 @@ function once(t: CanvasTexture) {
   return t;
 }
 
-type Lit = MeshStandardMaterial | MeshLambertMaterial;
+export type Lit = MeshStandardMaterial | MeshLambertMaterial;
 
 /** 地点ごとの座標を使って、材質に模様や汚れを足す。code では vWp（位置）と vWn（向き）が使える */
 export function shade(m: Lit, key: string, o: { head?: string; color?: string; rough?: string; uniforms?: Record<string, { value: unknown }> }) {
@@ -159,7 +160,7 @@ uniform float dusk;
 float farPhoto(vec3 p) { return smoothstep(85.0, 140.0, distance(p, cameraPosition)) * (1.0 - smoothstep(0.5, 0.9, dusk)); }`;
 
 /** 街の窓ガラスの映り込み。glassy（0..1）を求めたあとの fragment shader に足す。pane は窓1枚ごとに変わる値 */
-const glassFacade = (src: string, pane: string) => src
+export const glassFacade = (src: string, pane: string) => src
   // ガラスは1枚ごとにわずかに傾いていて、映り込みが窓ごとにずれる
   .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
     {
@@ -238,20 +239,23 @@ export class Materials {
   readonly texts = new Map<string, Lit>();
   private wet = { value: 0 };
   private dusk = { value: 0 };
+  /** 現実の街では 1。舗装をなめらかで濃い色に、白線をはっきりさせる */
+  readonly town = { value: 0 };
   night = 0;
 
   constructor() {
     const fine = quality !== 'low';
     const n = (name: string) => (fine ? photo(name, true) : null);
     this.asphalt = this.own(shade(mat({ map: photo('asphalt'), color: photo('asphalt') ? 0xffffff : 0x6a6c6e, normal: n('asphalt-n'), bump: 0.7, rough: 0.92 }), 'asphalt', {
-      uniforms: { wet: this.wet },
-      head: 'uniform float wet;',
+      uniforms: { wet: this.wet, town: this.town },
+      head: 'uniform float wet; uniform float town;',
       color: `
         float big = vnoise(vWp.xz * 0.11) * 0.6 + vnoise(vWp.xz * 0.43 + 7.0) * 0.4;
         #ifdef USE_MAP
           diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv.yx * 0.37 + 0.31).rgb, 0.45);
         #endif
-        diffuseColor.rgb *= 0.86 + 0.24 * big;
+        // 街の舗装は、粒の目立たない、濃い灰色。タイヤの通るところと補修のむらだけが残る
+        diffuseColor.rgb = mix(diffuseColor.rgb * (0.86 + 0.24 * big), mix(vec3(0.062, 0.062, 0.066), diffuseColor.rgb * 0.62, 0.35) * (0.9 + 0.2 * big), town);
         float oil = smoothstep(0.72, 0.9, vnoise(vWp.xz * 0.9 + 31.0)) * 0.1;
         diffuseColor.rgb *= (1.0 - oil) * mix(1.0, 0.55, wet);`,
       rough: `
@@ -276,14 +280,16 @@ export class Materials {
       rough: 'roughnessFactor = mix(roughnessFactor, 0.35, wet);',
     }));
     this.paint = this.own(shade(mat({ map: photo('asphalt'), vertexColors: true, rough: 0.75, layer: 2 }), 'paint', {
+      uniforms: { town: this.town },
+      head: 'uniform float town;',
       color: `
         // 塗装のかすれ。粒の出っぱったところから剥げていく
         #ifdef USE_MAP
           float gr = texture2D(map, vWp.xz * 0.61).g;
           float worn = smoothstep(0.42, 0.8, vnoise(vWp.xz * 1.3) * 0.62 + vnoise(vWp.xz * 6.0) * 0.38);
           float chip = smoothstep(0.17, 0.2, gr + worn * 0.13 - 0.06) * worn;
-          diffuseColor.rgb = vColor.rgb * (0.9 + 0.1 * vnoise(vWp.xz * 3.0)) * (0.8 + gr);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17), clamp(chip, 0.0, 1.0) * 0.72);
+          diffuseColor.rgb = vColor.rgb * (0.9 + 0.1 * vnoise(vWp.xz * 3.0)) * mix(0.8 + gr, 0.94 + gr * 0.35, town);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(mix(0.17, 0.075, town)), clamp(chip, 0.0, 1.0) * mix(0.72, 0.4, town));
         #endif`,
     }));
     const dust = `
@@ -565,6 +571,13 @@ export class Materials {
     m.emissiveIntensity = this.night * 0.9;
   }
 
+  private skin: StreetSkin | null = null;
+  private nearSkin: StreetSkin | null = null;
+  /** 街並みの細かい壁・窓・店・小物・汚れの材質 */
+  street(): StreetSkin {
+    return (this.skin ??= streetSkin(this, { dusk: this.dusk }, HAND));
+  }
+
   /** 四角いコンクリートの板を並べた歩道。1 = 3.2m */
   get slabs() {
     if (this.pave) return this.pave;
@@ -638,7 +651,7 @@ export class Materials {
   private nearSelf: Materials | null = null;
   /** 同じ材質で、遠くでは写真の壁に替わって消えるもの */
   get near(): Materials {
-    const swap = (v: unknown) => (v instanceof Material ? this.fading(v) : v);
+    const swap = (v: unknown): unknown => (v instanceof Material ? this.fading(v) : v && v === this.skin ? (this.nearSkin ??= Object.fromEntries(Object.entries(this.skin!).map(([k, m]) => [k, this.fading(m)])) as unknown as StreetSkin) : v);
     return (this.nearSelf ??= new Proxy(this, {
       get: (o, k) => {
         const v = Reflect.get(o, k, o) as unknown;
@@ -667,7 +680,7 @@ export class Materials {
   wallSamples(): Material[] {
     const { near } = this;
     const blank = canvasTexture(4, 4, () => {});
-    const list: Material[] = [near.solid, near.metal, near.wall, near.glass, near.roof, this.own(this.photoWall(blank))];
+    const list: Material[] = [near.solid, near.metal, near.wall, near.glass, near.roof, ...Object.values(near.street()), ...Object.values(this.street()), this.own(this.photoWall(blank))];
     const [facade] = this.facades.values();
     const sign = [...this.signs].find(([k]) => !k.startsWith('d:'))?.[1];
     for (const m of [facade, sign]) if (m) list.push(this.fading(m as Lit));
@@ -676,12 +689,12 @@ export class Materials {
 
   land(photoMap: Texture) {
     const [grass, soil] = [photo('grass'), photo('concrete')];
-    this.landMaps ??= [grass, soil].map((t) => t && this.keep(t));
+    this.landMaps ??= [grass, soil, photo('asphalt')].map((t) => t && this.keep(t));
     const m = mat({ map: photoMap, rough: 1, env: 0.4 });
     m.userData.order = FLOOR;
     if (this.landMaps[0] && this.landMaps[1]) shade(m, 'land', {
-      uniforms: { wet: this.wet, tGrass: { value: this.landMaps[0] }, tSoil: { value: this.landMaps[1] } },
-      head: 'uniform float wet; uniform sampler2D tGrass; uniform sampler2D tSoil;',
+      uniforms: { wet: this.wet, tGrass: { value: this.landMaps[0] }, tSoil: { value: this.landMaps[1] }, tTar: { value: this.landMaps[2] } },
+      head: 'uniform float wet; uniform sampler2D tGrass; uniform sampler2D tSoil; uniform sampler2D tTar;',
       color: `
         {
           float near = 1.0 - smoothstep(25.0, 110.0, distance(vWp, cameraPosition));
@@ -696,6 +709,14 @@ export class Materials {
           float sm = dot(textureLod(tSoil, lp / 3.0, 9.0).rgb, vec3(0.333));
           vec3 lawn = base * mix(vec3(1.0), a / max(am, vec3(0.02)), 0.85);
           vec3 dirt = base * mix(1.0, s / max(sm, 0.02), 0.8) * (0.92 + 0.16 * vnoise(vWp.xz * 1.9));
+          ${quality === 'low' ? '' : `
+          // 舗装した敷地：骨材の粒と、枝分かれするひび、黒ずみ
+          vec3 tar = texture2D(tTar, lp / 2.2).rgb / max(textureLod(tTar, lp / 2.2, 9.0).rgb, vec3(0.02));
+          float grey = 1.0 - smoothstep(0.05, 0.16, (max(base.r, max(base.g, base.b)) - min(base.r, min(base.g, base.b))) / max(0.05, max(base.r, base.g)));
+          float seamy = abs(vnoise(vWp.xz * 0.42) + 0.34 * vnoise(vWp.xz * 1.7 + 9.0) + 0.12 * vnoise(vWp.xz * 6.0) - 0.74);
+          float crack = (1.0 - smoothstep(0.004, 0.016, seamy)) * smoothstep(0.45, 0.7, vnoise(vWp.xz * 0.13 + 40.0));
+          float worn = 0.84 + 0.3 * vnoise(vWp.xz * 0.27 + 3.0);
+          dirt = mix(dirt, base * mix(vec3(1.0), tar, 0.75) * worn, grey) * (1.0 - 0.5 * crack * (0.3 + 0.7 * grey));`}
           diffuseColor.rgb = mix(base, mix(dirt, lawn, green), near) * mix(1.0, 0.7, wet);
         }`,
     });
@@ -703,7 +724,7 @@ export class Materials {
   }
   private landMaps?: (Texture | null)[];
   private extra: Texture[] = [];
-  private keep(t: Texture) {
+  keep(t: Texture) {
     this.extra.push(t);
     return t;
   }
