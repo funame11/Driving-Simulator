@@ -82,7 +82,7 @@ function weather(k: Kit, f: Face, w: number, H: number, r: R, from: number) {
 export interface Look { fin: Skin; color: number; style: number; metal: number; stair: number; accent: number }
 /** 建物ごとの顔つき。壁の仕上げ、窓の並べ方、階段の側 */
 export function lookOf(r: R, color: number, floors: number): Look {
-  const fin = floors > 5 ? pick(r, [SKIN.mosaic, SKIN.mosaic, SKIN.panel, SKIN.brick, SKIN.alc]) : pick(r, [SKIN.plaster, SKIN.plaster, SKIN.mosaic, SKIN.brick, SKIN.alc, SKIN.alc, SKIN.concrete, SKIN.siding, SKIN.rib]);
+  const fin = floors > 5 ? pick(r, [SKIN.mosaic, SKIN.mosaic, SKIN.panel, SKIN.brick, SKIN.alc]) : pick(r, [SKIN.plaster, SKIN.plaster, SKIN.mosaic, SKIN.brick, SKIN.alc, SKIN.alc, SKIN.concrete, SKIN.siding, SKIN.rib, SKIN.spray, SKIN.spray, SKIN.comb, SKIN.oldBrick]);
   const style = floors < 3 ? pick(r, [0, 0, 2, 4]) : pick(r, [0, 1, 1, 2, 2, 3, 4, 4]);
   return { fin, color: fin === SKIN.concrete ? 0xb4b2ac : color, style, metal: pick(r, [0, 0, 1, 2, 3]), stair: r(), accent: pick(r, [dim(color, 0.62), dim(color, 0.8), dim(color, 1.12), 0x5a5550, 0xd8d5cc]) };
 }

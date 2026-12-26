@@ -10,7 +10,8 @@ import { blade, type TileSigns, type Tenant } from './route-signs';
 import { nearKit } from './route-walls';
 import { apartment, facade, flank, grime, listOf, lookOf, roofGear, skinQuad, stain, type Look, type Skin } from './street-build';
 import { storefront } from './street-front';
-import { SKIN } from './street-skin';
+import { SKIN, STEP } from './street-skin';
+import { coatOf, roofSkin, type Coat } from './coat';
 
 const [HOUSE, SHED, CANOPY, FLAT, SHOP, WORKS, SCHOOL, STATION, BLOCK, STORE] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -100,10 +101,12 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
     };
     const spot = towerSpot(list, m.x, m.z, main);
     if (spot) towers.push(spot);
-    if (kind === HOUSE && floors === 1) parts.forEach((p, i) => wing(k, p, face, i || !tall ? 2.8 : Math.max(2.5, Math.min(3.4, tall - 1.1)), tone(roof), r, false, i ? undefined : top));
+    const coat = coatOf(rng(seed + 11), floors === 1 && kind === HOUSE ? rng(seed + 12)() < 0.72 : undefined);
+    if (kind === HOUSE && floors === 1) parts.forEach((p, i) => wing(k, p, face, i || !tall ? 2.8 : Math.max(2.5, Math.min(3.4, tall - 1.1)), tone(roof), r, coat, false, i ? undefined : top));
     else if (kind === HOUSE && m.w > 4.2 && m.d > 4.2) {
-      house(k, m.x, m.z, m.w, m.d, face, r, { plain: plain || low, roof: tone(roof), top });
-      for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r, false, top.kind === 'flat' ? top : { ...top, rise: 0, ridge: 0, kind: top.kind === 'shed' ? 'shed' : p.w > p.d ? 'gable' : 'across' }, true);
+      house(k, m.x, m.z, m.w, m.d, face, r, { plain: plain || low, roof: tone(roof), top, coat });
+      for (const p of parts.slice(1)) wing(k, p, face, 2.9 + (r() < 0.45 ? 2.7 : 0), tone(roof), r, coat, false, top.kind === 'flat' ? top : { ...top, rise: 0, ridge: 0, kind: top.kind === 'shed' ? 'shed' : p.w > p.d ? 'gable' : 'across' }, true);
+      if (!list.length && !plain) yard(k, t, sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), 0), m.w, rng(seed + 13), coat.old, vacant);
       // 1階が店の家は、通りの側に店先を張り出す
       if (list.length) {
         const f = sideOf(faces(k, m.x, m.y, m.z, m.w, m.d, face), 0);
@@ -134,13 +137,13 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
           pitched(k, x, y, z, w, d, long.rot, { ...slopeOf(k, seen, w, d, look, floors * 3 + 0.6, tone(roof)), eave: 0.55 });
           return;
         }
-        roofTop(k, x, y, z, w, d, long.rot, dim(c, 0.9), floors >= 4, r, !plain);
+        roofTop(k, x, y, z, w, d, long.rot, dim(c, 0.9), floors >= 4, r, !plain, tone(roof));
         if (!plain) roofGear(k, faces(k, x, m.y, z, w, d, long.rot), w, d, y - m.y, r);
       });
       if (shops && !side && list.length) frontBlade(k, sheet, f.front, long.w, floors * 3, list);
       for (const p of parts.slice(1)) {
         const H = floors * 3 + 0.2;
-        const g = shell(k, p, face, H, look, r);
+        const g = shell(k, p, face, H, look, r, {}, true, undefined, -1, tone(roof));
         for (const [q, len] of listOf(g, p.w, p.d)) flank(k, q, len, H, floors, look, r, plain, () => false);
       }
     } else if (kind === SHOP) shop(k, t, parts, face, r, name, far < 90 && !list.length ? pick(r, PLAIN) : null, tall, dress, top, tone(roof));
@@ -155,7 +158,7 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
     }
     else if (kind === STATION) station(k, parts, face, list.find((q) => q.kind === 50)?.name ?? '駅');
     else if (kind === CANOPY) canopy(k, m, face, tone(roof));
-    else for (const p of parts) wing(k, p, face, kind === SHED ? 2.3 + r() * 0.4 : 3 * floors, tone(roof), r, kind === SHED);
+    else for (const p of parts) wing(k, p, face, kind === SHED ? 2.3 + r() * 0.4 : 3 * floors, tone(roof), r, coat, kind === SHED);
     yield;
   }
   const used: XZ[] = [];
@@ -226,6 +229,53 @@ function apron(k: Kit, t: TileData, f: Faces['front'], w: number, room: number) 
   t.paved.push([...P(0, D / 2), w / 2 + 1, D / 2 + 1, f.rot]);
 }
 
+/** 家の前の地面。道に出るまでの所に、コンクリートや砂利やれんがを敷く */
+function yard(k: Kit, t: TileData, f: Faces['front'], w: number, r: () => number, old: boolean, vacant: (x: number, z: number) => boolean) {
+  if (getQuality() === 'low') return;
+  // 区画の外は、道があるかどうかがわからない
+  const inside = (x: number, z: number) => x > t.x0 && z > t.z0 && x < t.x0 + t.size && z < t.z0 + t.size;
+  /** 壁から道や隣の家までの奥行き [m]。敷けなければ 0 */
+  const reach = (u: number) => {
+    let D = 0;
+    // 壁の足もとが、もう道の上のこともある
+    for (let o = 0; o < 5.4; o += 0.2) {
+      const [x, , z] = f.at(u, 0, o);
+      if (!inside(x, z)) return 0;
+      if (t.kindAt(x, z) !== 0 || (o > 0.19 && !vacant(x, z))) break;
+      D = o;
+    }
+    return D;
+  };
+  const kind = r();
+  const [fin, color] = old
+    ? kind < 0.4 ? [SKIN.gravel, pick(r, [0xa9a49a, 0x9a958c, 0xb8b0a0])] : kind < 0.75 ? [SKIN.slab, pick(r, [0xb0ada5, 0xa39f96])] : [-1, 0]
+    : kind < 0.5 ? [SKIN.slab, pick(r, [0xc9c6be, 0xb8b5ad, 0xbdb9ae])] : kind < 0.68 ? [SKIN.paver, pick(r, [0xb07f66, 0xa99a86, 0x9a8f86, 0xc2ae92])] : kind < 0.86 ? [SKIN.gravel, pick(r, [0xb8b4ab, 0xcdc8bc, 0x9a958c])] : [-1, 0];
+  const side = r() < 0.5 ? -1 : 1;
+  // 半分だけ敷いて、残りは土のままの家もある
+  const wide = r() < 0.55 ? w : Math.max(2.6, w * 0.5);
+  if (fin < 0) return;
+  const mid = (side * (w - wide)) / 2;
+  const n = Math.max(1, Math.round(wide / 1.6));
+  const step = wide / n;
+  const a = fin * STEP + 40;
+  const P = (u: number, o: number): P3 => { const [x, , z] = f.at(u, 0, o); return [x, k.h(x, z) + 0.026, z]; };
+  const U = Array.from({ length: n + 1 }, (_, i) => mid - wide / 2 + i * step);
+  const at = U.map(reach);
+  // 道の縁は 1 m の升目なので、両どなりに合わせて、ぎざぎざをならす
+  const deep = at.map((d, i) => (d ? Math.min(d, (at[i - 1] ?? d) + 0.5, (at[i + 1] ?? d) + 0.5) : 0));
+  const far = Math.max(...deep);
+  for (let i = 0; i < n; i++) {
+    const [u0, u1, d0, d1] = [U[i], U[i + 1], deep[i], deep[i + 1]];
+    if (Math.min(d0, d1) < 0.8) continue;
+    const m = Math.ceil(Math.max(d0, d1) / 2.6);
+    for (let j = 0; j < m; j++) {
+      const [p, q] = [j / m, (j + 1) / m];
+      k.b.poly(k.m.street().wall, [P(u0, d0 * q), P(u1, d1 * q), P(u1, d1 * p), P(u0, d0 * p)], { color, normal: [0, 1, 0], uvs: [[a + u0, d0 * q], [a + u1, d1 * q], [a + u1, d1 * p], [a + u0, d0 * p]] });
+    }
+  }
+  if (far >= 0.8) t.paved.push([...P(mid, far / 2), wide / 2, far / 2, f.rot]);
+}
+
 /** ベランダのある面では、縦の看板だけをベランダの外へ出す */
 function frontBlade(k: Kit, sheet: TileSigns, f: Faces['front'], w: number, top: number, list: Tenant[]) {
   blade(k, sheet, f, list.slice(0, 2), w / 2 - 0.3, 3.4, Math.min(top, 14));
@@ -242,17 +292,20 @@ function tone(c: number) {
 const WALLS = [0xe6e2d8, 0xd8d3c8, 0xcfc6b2, 0xbfc3c2, 0xe0dccf];
 
 /** 片流れの屋根の、小さな棟や物置 */
-function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => number, small = false, top?: Top, joined = false) {
+function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => number, coat: Coat, small = false, top?: Top, joined = false) {
   const f = faces(k, p.x, p.y, p.z, p.w, p.d, rot);
-  const wall = small ? k.m.wall : siding(k);
-  const color = pick(r, WALLS);
+  const wall = k.m.street().wall;
+  const { fin, color } = small && !coat.old ? { fin: SKIN.rib, color: pick(r, WALLS) } : coat.up;
+  const a = fin * STEP + 30;
   const rise = Math.min(1.3, p.d * 0.16);
-  for (const [q, len] of [[f.front, p.w], [f.back, p.w], [f.left, p.d], [f.right, p.d]] as const) q.quad(wall, 0, 0, len, H + (q === f.front ? 0 : 0.02), 0, [0, 0, len / 3, H / 3], color, true);
+  const slope = !top ? rise / p.d : riseOf(top, p.w, p.d, 0.4) / (top.kind === 'gable' ? p.d / 2 : top.kind === 'across' ? p.w / 2 : top.kind === 'hip' ? Math.min(p.w, p.d) / 2 : p.d);
+  const tile = small ? SKIN.seam : roofSkin(r, coat.old, roof, slope);
+  for (const [q, len] of [[f.front, p.w], [f.back, p.w], [f.left, p.d], [f.right, p.d]] as const) skinQuad(k, q, 0, 0, len, H + (q === f.front ? 0 : 0.02), 0, fin, color, true);
   if (top) {
-    if (top.kind === 'flat') roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(color, 0.96), false, r, false);
+    if (top.kind === 'flat') roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(color, 0.96), false, r, false, roof);
     else pitched(k, p.x, p.y + H, p.z, p.w, p.d, rot, {
-      kind: top.kind, ridge: top.ridge, high: top.high, rise: riseOf(top, p.w, p.d, 0.4), eave: Math.min(0.45, p.w * 0.1), color: roof, mat: k.m.roof,
-      wall, wallColor: color, wallUv: (u, v) => [u / 3, (H + v) / 3], trim: dim(color, 0.7),
+      kind: top.kind, ridge: top.ridge, high: top.high, rise: riseOf(top, p.w, p.d, 0.4), eave: Math.min(0.45, p.w * 0.1), color: roof, mat: k.m.roof, fin: tile,
+      wall, wallColor: color, wallUv: (u, v) => [a + 30 + u, H + v], trim: dim(color, 0.7),
       // 母屋につながった棟は、ふち板が母屋の屋根に食い込むので付けない
       low: joined || getQuality() === 'low',
     });
@@ -261,12 +314,13 @@ function wing(k: Kit, p: Part, rot: number, H: number, roof: number, r: () => nu
   }
   const [w, d] = [p.w / 2 + 0.3, 0.3];
   const at = (u: number, v: number, out: number, b: boolean): P3 => (b ? f.back.at(-u, v, out) : f.front.at(u, v, out));
-  k.b.poly(k.m.roof, [at(-w, H - 0.02, d, false), at(w, H - 0.02, d, false), at(w, H + rise, d, true), at(-w, H + rise, d, true)], { color: roof, cast: true, uvs: [[0, 0], [p.w / 3.4, 0], [p.w / 3.4, p.d / 3.4], [0, p.d / 3.4]] });
+  const t = tile * STEP + 20;
+  k.b.poly(wall, [at(-w, H - 0.02, d, false), at(w, H - 0.02, d, false), at(w, H + rise, d, true), at(-w, H + rise, d, true)], { color: roof, cast: true, uvs: [[t, 0], [t + w * 2, 0], [t + w * 2, p.d + 0.6], [t, p.d + 0.6]] });
   const under = dim(color, 0.92);
-  k.b.poly(wall, [at(-p.w / 2, H, 0, true), at(-p.w / 2, H + rise, 0, true), at(p.w / 2, H + rise, 0, true), at(p.w / 2, H, 0, true)].reverse(), { color: under, uvs: [[0, 0], [3, 0], [3, 0.4], [0, 0.4]] });
+  k.b.poly(wall, [at(-p.w / 2, H, 0, true), at(-p.w / 2, H + rise, 0, true), at(p.w / 2, H + rise, 0, true), at(p.w / 2, H, 0, true)].reverse(), { color: under, uvs: [[a, H], [a, H + rise], [a + p.w, H + rise], [a + p.w, H]].reverse() as [number, number][] });
   for (const e of [-1, 1]) {
     const tri = [at((e * p.w) / 2, H, 0, false), at((e * p.w) / 2, H, 0, true), at((e * p.w) / 2, H + rise, 0, true)];
-    k.b.poly(wall, e > 0 ? tri : tri.reverse(), { color: under, uvs: [[0, 0], [2, 0], [2, 0.4]] });
+    k.b.poly(wall, e > 0 ? tri : tri.reverse(), { color: under, uvs: [[a, H], [a + p.d, H], [a + p.d, H + rise]] });
   }
   const open = openings(k);
   if (small) {
@@ -288,6 +342,8 @@ function boxWindows(k: Kit, f: Faces, p: Part, H: number, r: () => number) {
 function slopeOf(k: Kit, o: Top, w: number, d: number, look: { fin: Skin; color: number }, H: number, color: number): Pitch {
   return {
     kind: o.kind === 'flat' ? 'gable' : o.kind, ridge: o.ridge, high: o.high, rise: riseOf(o, w, d, 0.32), eave: 0.35, color, mat: k.m.roof,
+    // 大きな建物の傾いた屋根は、金属かスレート
+    fin: w * d > 260 ? SKIN.seam : roofSkin(rng(Math.round(w * 131 + d * 57 + H * 11)), false, color, 0.3),
     wall: k.m.street().wall, wallColor: look.color, wallUv: (u, v) => [look.fin * 256 + 60 + u, H + v], trim: dim(look.color, 0.62), low: getQuality() === 'low',
   };
 }
@@ -302,7 +358,7 @@ function hall(k: Kit, p: Part, rot: number, H: number, color: number, r: () => n
 }
 
 /** 平らな屋根の棟を、細かい仕上げの壁で作る。holes は、面ごとに、下から何 m までをあけておくか */
-function shell(k: Kit, p: Part, rot: number, H: number, o: Look | { fin: Skin; color: number }, r: () => number, holes: Record<number, number> = {}, plain = true, over?: Pitch, skip = -1) {
+function shell(k: Kit, p: Part, rot: number, H: number, o: Look | { fin: Skin; color: number }, r: () => number, holes: Record<number, number> = {}, plain = true, over?: Pitch, skip = -1, cover?: number) {
   const f = faces(k, p.x, p.y, p.z, p.w, p.d, rot);
   listOf(f, p.w, p.d).forEach(([q, len], i) => {
     if (i === skip) return;
@@ -313,7 +369,7 @@ function shell(k: Kit, p: Part, rot: number, H: number, o: Look | { fin: Skin; c
     pitched(k, p.x, p.y + H, p.z, p.w, p.d, rot, over);
     return f;
   }
-  roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(o.color, 0.96), false, r, false);
+  roofTop(k, p.x, p.y + H, p.z, p.w, p.d, rot, dim(o.color, 0.96), false, r, false, cover);
   if (!plain) roofGear(k, f, p.w, p.d, H, r);
   return f;
 }
@@ -323,7 +379,7 @@ function shop(k: Kit, t: TileData, parts: Part[], rot: number, r: () => number, 
   const m = parts[0];
   const H = tall ? Math.max(3.8, Math.min(16, tall)) : m.w * m.d > 500 ? 6.4 + r() * 1.6 : 4.3 + r() * 0.9;
   const base = pick(r, [0xefece4, 0xe3ddd0, 0xd5d8d8, 0xf2f0ea, 0xc9bda8]);
-  const fin = pick(r, [SKIN.siding, SKIN.rib, SKIN.alc, SKIN.panel, SKIN.plaster]);
+  const fin = pick(r, [SKIN.siding, SKIN.rib, SKIN.alc, SKIN.panel, SKIN.plaster, SKIN.spray, SKIN.comb]);
   // 小さめの店は、傾いた屋根のこともある
   const slope = top.kind !== 'flat' && m.w * m.d < 320 && H < 9;
   const [bg, fg] = COLORS[name] ?? [pick(r, ['#b9482f', '#2c5c8a', '#3f7a52', '#6a5747', '#c98a2b']), '#fff'];
@@ -331,7 +387,7 @@ function shop(k: Kit, t: TileData, parts: Part[], rot: number, r: () => number, 
   const look: Look = { ...lookOf(r, base, 2), fin, color: base };
   parts.forEach((p, i) => {
     const h = Math.min(H - 0.15, 3.9);
-    const f = shell(k, p, rot, i ? Math.min(H, 4.2) : H, { fin, color: base }, r, !i && list.length ? { 0: h } : {}, plain, !i && slope ? slopeOf(k, top, p.w, p.d, { fin, color: base }, H, roof) : undefined);
+    const f = shell(k, p, rot, i ? Math.min(H, 4.2) : H, { fin, color: base }, r, !i && list.length ? { 0: h } : {}, plain, !i && slope ? slopeOf(k, top, p.w, p.d, { fin, color: base }, H, roof) : undefined, -1, roof);
     // 背の高い店は、上の階に窓を付ける
     const rows = Math.round(H / 3.4);
     if (!i && H > 6.4 && m.w * m.d < 450) listOf(f, p.w, p.d).forEach(([q, len], j) => (j === street || !j ? facade(k, q, len, H, rows, look, r, 1, plain) : flank(k, q, len, H, rows, look, r, plain, () => false)));
@@ -376,25 +432,29 @@ function shop(k: Kit, t: TileData, parts: Part[], rot: number, r: () => number, 
 function works(k: Kit, parts: Part[], rot: number, r: () => number, roof: number, tall = 0) {
   let top = 0;
   const color = pick(r, [0xd9dcda, 0xc3cbd0, 0xb9c4b8, 0xd8d0bd, 0xa9b4bd]);
+  // 波板、縦の溝の板、軽いコンクリート板
+  const skin = pick(r, [SKIN.tin, SKIN.tin, SKIN.rib, SKIN.rib, SKIN.alc]);
   parts.forEach((p, i) => {
     const H = tall ? Math.max(2.6, tall - Math.min(1.6, p.d * 0.06)) * (i && p.w * p.d < 90 ? 0.7 : 1) : Math.min(9, 4.2 + Math.sqrt(p.w * p.d) * 0.09 + r());
     if (!i) top = H;
     const turn = p.w < p.d;
     const [w, d, a] = turn ? [p.d, p.w, rot + Math.PI / 2] : [p.w, p.d, rot];
     const f = faces(k, p.x, p.y, p.z, w, d, a);
-    const wall = siding(k);
+    const wall = k.m.street().wall;
+    const o = skin * STEP + 30;
     for (const [q, len] of [[f.front, w], [f.back, w], [f.left, d], [f.right, d]] as const) {
-      q.quad(wall, 0, 0, len, H, 0, [0, 0, len / 3, H / 3], color, true);
+      skinQuad(k, q, 0, 0, len, H, 0, skin, color, true);
       q.box(k.m.concrete, 0, 0, len + 0.04, 0.6, 0.04, 0x9b9a94, 0, false);
     }
     const rise = Math.min(2.4, d * 0.09);
     const e = 0.35;
     const R = (u: number, v: number, back: boolean, out: number): P3 => (back ? f.back.at(-u, v, out) : f.front.at(u, v, out));
     const mid = -d / 2;
-    const uv: [number, number][] = [[0, 0], [w / 3.4, 0], [w / 3.4, d / 6.8], [0, d / 6.8]];
-    k.b.poly(k.m.metal, [R(-w / 2 - e, H, false, e), R(w / 2 + e, H, false, e), R(w / 2 + e, H + rise, false, mid), R(-w / 2 - e, H + rise, false, mid)], { color: roof, cast: true, uvs: uv });
-    k.b.poly(k.m.metal, [R(w / 2 + e, H, true, e), R(-w / 2 - e, H, true, e), R(-w / 2 - e, H + rise, true, mid), R(w / 2 + e, H + rise, true, mid)], { color: roof, cast: true, uvs: uv });
-    for (const q of [f.left, f.right]) k.b.poly(wall, [q.at(-d / 2, H, 0), q.at(d / 2, H, 0), q.at(0, H + rise, 0)], { color, cast: true, uvs: [[0, 0], [d / 3, 0], [d / 6, rise / 3]] });
+    const D = SKIN.deck * STEP + 20;
+    const uv: [number, number][] = [[D, 0], [D + w + e * 2, 0], [D + w + e * 2, d / 2 + e], [D, d / 2 + e]];
+    k.b.poly(wall, [R(-w / 2 - e, H, false, e), R(w / 2 + e, H, false, e), R(w / 2 + e, H + rise, false, mid), R(-w / 2 - e, H + rise, false, mid)], { color: roof, cast: true, uvs: uv });
+    k.b.poly(wall, [R(w / 2 + e, H, true, e), R(-w / 2 - e, H, true, e), R(-w / 2 - e, H + rise, true, mid), R(w / 2 + e, H + rise, true, mid)], { color: roof, cast: true, uvs: uv });
+    for (const q of [f.left, f.right]) k.b.poly(wall, [q.at(-d / 2, H, 0), q.at(d / 2, H, 0), q.at(0, H + rise, 0)], { color, cast: true, uvs: [[o, H], [o + d, H], [o + d / 2, H + rise]] });
     const open = openings(k);
     const F = turn ? (i ? f.left : f.left) : f.front;
     const len = turn ? d : w;
@@ -450,13 +510,13 @@ function* block(k: Kit, t: TileData, parts: Part[], rot: number, floors: number,
     masses.push({ ...whole, p: { ...p, x: p.x - (nx * depth) / 2, z: p.z - (nz * depth) / 2, w, d }, face: side === face ? -1 : face, behind: side, over: slant ? H : Hl, floor: low });
     masses.push({
       p: { ...p, x: p.x + nx * o, z: p.z + nz * o, w: side % 2 ? depth : p.w, d: side % 2 ? p.d : depth }, H: Hl, n: low, face: side === face ? face : -1, behind: -1, over: 0, floor: 0, hidden: (side + 2) % 4,
-      roof: slant ? { ...slopeOf(k, top, 1, 1, look, Hl, dim(look.color, 0.97)), kind: 'shed', high: (side + 2) % 4, rise: H - Hl, eave: 0, mat: k.m.concrete, low: true } : undefined,
+      roof: slant ? { ...slopeOf(k, top, 1, 1, look, Hl, dim(look.color, 0.97)), kind: 'shed', high: (side + 2) % 4, rise: H - Hl, eave: 0, mat: k.m.concrete, fin: SKIN.concrete, low: true } : undefined,
     });
   }
   for (const { p, H, n, face, behind, over, floor, hidden, roof: slope } of masses) {
     const fh = H / n;
     const cut = Math.min(fh, 3.6);
-    const f = shell(k, p, rot, H, look, r, { [face]: cut, [behind]: over }, plain, slope, hidden);
+    const f = shell(k, p, rot, H, look, r, { [face]: cut, [behind]: over }, plain, slope, hidden, roof);
     for (const [j, [q, len]] of listOf(f, p.w, p.d).entries()) {
       // 大きな建物は、1面ずつ作る
       if (len * H > 200) yield;
