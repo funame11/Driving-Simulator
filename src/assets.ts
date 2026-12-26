@@ -1,10 +1,10 @@
-import { NoColorSpace, RepeatWrapping, Source, SRGBColorSpace, Texture } from 'three';
+import { NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, TextureSource } from 'three';
 
 // 写真から作った素材（すべて CC0。出典は README）。1ファイルのビルドでは HTML の中に埋め込まれ、公開サイトでは別のファイルになる。
 const urls = import.meta.glob('./assets/*.webp', { eager: true, import: 'default' }) as Record<string, string>;
 const images = new Map<string, HTMLImageElement>();
 /** 同じ写真を使う材質どうしで、GPU に置く絵を1枚で共有する */
-const sources = new Map<string, Source<HTMLImageElement>>();
+const sources = new Map<string, TextureSource<HTMLImageElement>>();
 
 export async function imageFrom(url: string) {
   const im = new Image();
@@ -32,7 +32,7 @@ export function photo(name: string, data = false): Texture | null {
   if (!im) return null;
   const t = new Texture<HTMLImageElement>();
   let from = sources.get(name);
-  if (!from) sources.set(name, (from = new Source(im)));
+  if (!from) sources.set(name, (from = new TextureSource(im)));
   t.source = from;
   t.colorSpace = data ? NoColorSpace : SRGBColorSpace;
   t.wrapS = t.wrapT = RepeatWrapping;
