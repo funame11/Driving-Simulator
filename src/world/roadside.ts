@@ -70,7 +70,7 @@ export function roadside(o: Options) {
   }
 }
 
-export function signalPole(k: Kit, sys: SignalSystem, x: number, z: number, yaw: number, reach: number, group: number, base = 0) {
+export function signalPole(k: Kit, sys: SignalSystem, x: number, z: number, yaw: number, reach: number, group: number, base = 0, walkers = true) {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   const y = k.h(x, z) + base;
@@ -97,6 +97,7 @@ export function signalPole(k: Kit, sys: SignalSystem, x: number, z: number, yaw:
     k.b.geo(M, HOOD, new Matrix4().makeRotationY(yaw).setPosition(lx, ly, lz), 0x3a3f3f);
   });
   // 歩行者用
+  if (!walkers) return;
   const [px, py, pz] = at(-0.28, 2.6, 0);
   k.b.box(M, px, py, pz, 0.34, 0.68, 0.2, { rot: yaw + Math.PI / 2, color: 0x5d6262, bottom: true });
 }

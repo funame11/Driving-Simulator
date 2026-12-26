@@ -23,6 +23,9 @@ export const eave = (x: number) => north(x) - 4 - 2 * Math.max(0, Math.min(1, (-
 export const EAST = -1245;
 export const WEST = -1498;
 
+/** 東口の前の、信号のない横断歩道の真ん中 */
+export const EAST_ZEBRA: [number, number] = [-1241.5, 11930];
+
 /** 待ち合わせなどで、入口のわきに立つ人 [x, z, 向き] */
 export const POSTS = ([[EAST, [-13.5, -11.8, -8.2, -5.4, 1.2, 4.6, 5.6, 9.2, 10.4, 13]], [WEST, [-6.8, -5.2, -2.2, 3.4, 4.3, 7.6, 9]]] as [number, number[]][]).flatMap(([x0, list]) => list.map((d, i): [number, number, number] => [x0 + d, eave(x0 + d) - 1.7 + (i % 3) * 0.3, ((i * 2.4) % 1.6) - 0.8]));
 

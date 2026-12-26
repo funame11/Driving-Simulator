@@ -25,7 +25,7 @@ const COLORS: Record<string, [string, string]> = {
 const PLAIN: [string, string, string][] = [['', '#e9e9e4', '#444']];
 
 /** 区画の建物。形と向きと屋根の色は地図と航空写真から、壁や窓は推定 */
-export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toMain: ToMain, ground: Map<number, number>, sheet: TileSigns, places: (string | number)[][], skip: Set<number>, fronts: XZ[]) {
+export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toMain: ToMain, ground: Map<number, number>, sheet: TileSigns, places: (string | number)[][], skip: Set<number>, fronts: XZ[], tops: Map<Collider, number>) {
   // 名前の分かっている施設と、それが向いている面
   const live = new Map(places.map(([n, f, ...v]) => [n as number, { face: f as number, list: Array.from({ length: v.length / 2 }, (_, i): Tenant => ({ name: v[i * 2] as string, kind: v[i * 2 + 1] as number })) }]));
   const towers: Tower[] = [];
@@ -70,7 +70,11 @@ export function* tileBuildings(all: Kit, t: TileData, colliders: Collider[], toM
       const [cx, cz, w, d] = [RC[q] / 50, RC[q + 1] / 50, RC[q + 2] / 50, RC[q + 3] / 50];
       const px = x + cx * c + cz * s;
       const pz = z - cx * s + cz * c;
-      if (kind !== CANOPY) colliders.push(box(px, pz, w / 2, d / 2, rot, '建物'));
+      if (kind !== CANOPY) {
+        const c = box(px, pz, w / 2, d / 2, rot, '建物');
+        colliders.push(c);
+        if (kind !== SHED && kind !== STATION) tops.set(c, i ? 3.4 : kind === HOUSE ? floors * 2.9 + 0.8 : tall || floors * 3);
+      }
       parts.push(front % 2 ? { x: px, z: pz, w: d, d: w, y: 0 } : { x: px, z: pz, w, d, y: 0 });
     }
     if (!parts.length) continue;
