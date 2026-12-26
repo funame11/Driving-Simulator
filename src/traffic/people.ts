@@ -52,7 +52,7 @@ export interface Person {
 interface Mover { x: number; z: number; dx: number; dz: number; speed: number; length: number }
 
 /** 歩行者の信号が青か。車の信号の、交わる向きと同じに変わる */
-const walkable = (z: Zebra) => z.group < 0 || z.signals.state(z.group ^ 1) === 'g';
+const walkable = (z: Zebra) => z.group < 0 || z.signals.walk(z.group);
 
 /** 歩行者と自転車の動き。歩道を歩き、信号に従って横断歩道を渡る */
 export class PeopleSim {
