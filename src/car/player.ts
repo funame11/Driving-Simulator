@@ -1,6 +1,6 @@
 import { AdditiveBlending, BufferGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, SpotLight, type Material } from 'three';
 import type { Vehicle } from '../physics/vehicle';
-import { getQuality } from '../world/materials';
+import { getQuality, PHONE } from '../world/materials';
 import { Interior } from './interior';
 import { LAYER } from './layers';
 import { BodyFrame, carMaterial, carShape, contactShadow, dropSkin, wheelShape } from './shape';
@@ -20,6 +20,8 @@ export class PlayerCar {
   readonly interior: Interior;
   readonly frame: BodyFrame;
   private wheels: Mesh[] = [];
+  /** 車の絵の細かさ */
+  private detail: 1 | 2 = getQuality() === 'high' && !PHONE ? 2 : 1;
   private lamps: Record<'head' | 'tail' | 'left' | 'right' | 'back', MeshBasicMaterial>;
   private beams: SpotLight[] = [];
   private owned: Material[] = [];
@@ -30,7 +32,7 @@ export class PlayerCar {
     this.frame = new BodyFrame(spec);
     this.root.matrixAutoUpdate = false;
     const own = <T extends Material>(m: T): T => { this.owned.push(m); return m; };
-    const paint = own(carMaterial(spec, color, getQuality() === 'high' ? 2 : 1));
+    const paint = own(carMaterial(spec, color, this.detail));
     // 光は、描いてあるランプの上に重ねる
     const lamp = (c: number) => own(new MeshBasicMaterial({ color: c, transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
     this.lamps = { head: lamp(0xfff3d6), tail: lamp(0xff2614), left: lamp(0xff9412), right: lamp(0xff9412), back: lamp(0xffffff) };
@@ -125,7 +127,7 @@ export class PlayerCar {
 
   dispose() {
     this.interior.dispose();
-    if (getQuality() === 'high') dropSkin(this.vehicle.spec, 2);
+    if (this.detail === 2) dropSkin(this.vehicle.spec, 2);
     for (const m of this.owned) m.dispose();
     for (const l of this.beams) l.dispose();
   }

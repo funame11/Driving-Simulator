@@ -11,7 +11,7 @@ import { AutoQuality, guessQuality } from './quality';
 import { DriveLog, makeReview, Records } from './review';
 import { Session, type Panel } from './session';
 import { applySecret } from './secret';
-import { DEFAULTS, escapeGinza, heavy, loadSettings, markGinza, saveSettings } from './settings';
+import { DEFAULTS, escapeCrash, heavy, loadSettings, markTrial, risky, saveSettings } from './settings';
 import { Chart } from './ui/chart';
 import { h } from './ui/dom';
 import { Hud, type Step } from './ui/hud';
@@ -30,12 +30,14 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 
 function begin() {
   const s = loadSettings();
-  const escaped = escapeGinza(s);
+  const escaped = escapeCrash(s);
   const controls = new Controls(s);
   const sound = new Sound();
   const session = new Session(canvas);
   const guess = guessQuality(session.renderer.getContext());
-  let quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
+  /** スマホは重さが場面で大きく変わるので、画質を選んだときも、解像度だけは加減する */
+  const pick = () => (s.quality === 'auto' ? new AutoQuality(guess, 'all') : new AutoQuality(s.quality, coarse ? 'ratio' : 'none'));
+  let quality = pick();
 
   let running = false; // 運転中
   let stage: 'start' | 'drive' | 'pause' | 'result' | 'map' = 'start';
@@ -103,7 +105,7 @@ function begin() {
 
   /** 場所を作る。街のデータを読み込めなかったら、教習所に切り替える */
   async function world(keep = false) {
-    if (heavy(s.place)) markGinza('try');
+    if (risky(s)) markTrial('try');
     try {
       await session.loadWorld(s, keep);
       survey(keep);
@@ -236,13 +238,13 @@ function begin() {
     saveSettings(s);
     if (kind === 'place') {
       if (s.quality === 'auto') {
-        quality = new AutoQuality(guess, true);
+        quality = pick();
         session.setQuality(quality.level);
       }
       void busy(async () => { await world(); cold(); });
     }
     else if (kind === 'quality') {
-      quality = new AutoQuality(s.quality === 'auto' ? guess : s.quality, s.quality === 'auto');
+      quality = pick();
       void busy(() => { session.setQuality(quality.level); return world(true); });
     } else if (kind === 'car') { session.loadCar(s); cold(); layout(); }
     else if (kind === 'spawn') atSpawn(() => { session.loadCar(s); cold(); layout(); });
@@ -483,9 +485,9 @@ function begin() {
   addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') controls.device = 'touch'; }, true);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) pause();
-    if (heavy(s.place)) markGinza(document.hidden ? 'ok' : 'try');
+    if (risky(s)) markTrial(document.hidden ? 'ok' : 'try');
   });
-  addEventListener('pagehide', () => { if (heavy(s.place)) markGinza('ok'); });
+  addEventListener('pagehide', () => { if (risky(s)) markTrial('ok'); });
   // 写真は GPU へ送ったあと手放しているので、描画の仕組みが作り直されたら場所ごと読み直す
   canvas.addEventListener('webglcontextrestored', () => void busy(() => world(true)));
 

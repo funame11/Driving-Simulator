@@ -2,6 +2,11 @@ import type { Quality } from './world/materials';
 
 const MAX: Record<Quality, number> = { low: 1.25, mid: 1.5, high: 2 };
 const MIN: Record<Quality, number> = { low: 0.6, mid: 0.7, high: 0.8 };
+/** スマホで画質を選んだとき。画面の画素が細かいので、選んだ画質らしさが残るところまでしか下げない */
+const KEPT: Record<Quality, number> = { low: 0.8, mid: 1, high: 1.25 };
+
+/** all: 解像度と画質を下げてよい、ratio: 画質は選んだまま、解像度とミラーだけを加減する、none: 何も変えない */
+export type Tune = 'all' | 'ratio' | 'none';
 
 /** 最初の画質を、端末の種類から決める */
 export function guessQuality(gl: WebGLRenderingContext | WebGL2RenderingContext): Quality {
@@ -55,17 +60,18 @@ export class AutoQuality {
   /** 解像度を下げきっても、30コマを割っている回数 */
   private awful = 0;
 
-  constructor(public level: Quality, private auto: boolean) {
+  constructor(public level: Quality, private tune: Tune) {
     this.climb(Infinity);
   }
 
   /** 段を作り、解像度が limit を超えない、いちばんよい段から始める */
   private climb(limit: number) {
     const { max } = this;
+    const min = (this.tune === 'ratio' ? KEPT : MIN)[this.level];
     this.rungs = [{ ratio: max, eased: false }];
     if (this.level === 'high') this.rungs.push({ ratio: max, eased: true });
-    for (let r = max * 0.87; r > MIN[this.level]; r *= 0.87) this.rungs.push({ ratio: r, eased: true });
-    if (max > MIN[this.level]) this.rungs.push({ ratio: MIN[this.level], eased: true });
+    for (let r = max * 0.87; r > min; r *= 0.87) this.rungs.push({ ratio: r, eased: true });
+    if (max > min) this.rungs.push({ ratio: min, eased: true });
     const i = this.rungs.findIndex((r) => r.ratio <= limit);
     this.at = i < 0 ? this.rungs.length - 1 : i;
     this.from = null;
@@ -77,12 +83,12 @@ export class AutoQuality {
   }
 
   get ratio() {
-    return this.auto ? this.rungs[this.at].ratio : this.max;
+    return this.rungs[this.at].ratio;
   }
 
   /** ミラーを1コマに1枚ずつにして、軽くする */
   get eased() {
-    return this.auto && this.rungs[this.at].eased;
+    return this.rungs[this.at].eased;
   }
 
   /** 場所を読み込んだ直後など、測っても意味がないとき */
@@ -106,7 +112,7 @@ export class AutoQuality {
    */
   sample(dt: number, running = true): 'ratio' | 'level' | 'probe' | null {
     // 別の画面から戻ったときや、1回だけの引っかかりは数えない
-    if (!this.auto || dt > 0.5) return null;
+    if (this.tune === 'none' || dt > 0.5) return null;
     if (this.skip > 0) {
       this.skip -= dt;
       return null;
@@ -151,7 +157,7 @@ export class AutoQuality {
       return 'probe';
     }
     // 見た目が大きく変わり、作り直しで止まるので、30コマを割る状態が続いたときだけ画質を下げる
-    if (this.level !== 'low' && over > 2) {
+    if (this.tune === 'all' && this.level !== 'low' && over > 2) {
       if (++this.awful < 8) return null;
       this.level = lower(this.level);
       this.climb(1);
