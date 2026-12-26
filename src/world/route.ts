@@ -7,12 +7,13 @@ import { getQuality, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
-import { atStation } from './ayase-site';
+import { atStation, EAST, eave, POSTS, WEST } from './ayase-site';
 import { overSides } from './route-over';
 import { realView, routeLatLon } from './real';
 import { NO_NAMES, parseNames } from './route-signs';
 import { profile, routeLanes } from './route-roads';
 import { buildTile, routeSignals, SIGNAL_CELL, type Cycle, type Mouth, type Plan, type TileParts } from './route-tile';
+import { WalkMap } from './route-walk';
 import type { World } from './types';
 
 /** 読み込み中か、読み込んだ区画 */
@@ -270,9 +271,17 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const near: Collider[] = [];
   const all = <T,>(f: (p: TileParts) => T) => [...slots.values()].flatMap((s) => (s.grid ? [f(s.parts!)] : []));
   let sinceLamps = 0;
+  const grid: Pick<ColliderGrid, 'near'> = {
+    near(x, z, r, out) {
+      poleGrid.near(x, z, r, out);
+      for (const s of slots.values()) if (s.grid && gap(s, x, z) < r) out.push(...s.grid.near(x, z, r, near));
+      return out;
+    },
+  };
+  const walk = new WalkMap(ix, approaches, signals, grid, (x, z) => !!slots.get(key(Math.floor(x / size), Math.floor(z / size)))?.grid, (x, z, r) => net.close(x, z, r), POSTS, [EAST, WEST].map((x) => [x, eave(x)]), [-9, 0, 9].map((d) => [-1241.5 + d, 11930 - d * 0.133]));
   let ready: Group | null = null;
   const world: World = {
-    id: 'route', name: '関東の街', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 18 : 27, roam: low ? 300 : 420, far: FAR, lamps,
+    id: 'route', name: '関東の街', root, colliders: [], stalls: [], lanes: net, signals, traffic: low ? 26 : 38, roam: low ? 300 : 420, far: FAR, lamps,
     map: routeMap(ix, src),
     place: (x, z) => {
       const { d, hit } = nearest(x, z, 1);
@@ -286,13 +295,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     },
     real: (x, z, yaw) => realView(...routeLatLon(x, z), yaw),
     ground: { height, surface: (x, z) => slot(x, z)?.surface(x, z) ?? ROAD },
-    grid: {
-      near(x, z, r, out) {
-        poleGrid.near(x, z, r, out);
-        for (const s of slots.values()) if (s.grid && gap(s, x, z) < r) out.push(...s.grid.near(x, z, r, near));
-        return out;
-      },
-    },
+    grid, walk,
     outside: (x, z) => !exists.has(key(Math.floor(x / size), Math.floor(z / size))),
     async load(x, z) {
       while (!done(x, z, FIRST)) {

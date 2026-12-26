@@ -1,6 +1,7 @@
 import { CARS } from '../physics/specs';
 import { rng } from '../world/materials';
 import { capAt, pointAt, type Lane, type LaneNet } from './lanes';
+import type { Crossing } from './people';
 import type { SignalSystem } from './signals';
 
 export interface PlayerInfo {
@@ -55,6 +56,8 @@ const pr = { x: 0, z: 0 };
 /** 他の車の動き。前の車・信号・一時停止・プレイヤーを見ながら走る */
 export class TrafficSim {
   readonly cars: AiCar[] = [];
+  /** 人が渡っている横断歩道 */
+  crossings: readonly Crossing[] = [];
   private byLane = new Map<number, AiCar[]>();
   private r = rng(20240);
   /** 街の外から入ってくる車線 */
@@ -308,6 +311,14 @@ export class TrafficSim {
       if (g) follow(g.gap, v - g.along, 2.6);
     }
 
+    // 横断歩道を渡る人
+    for (const z of this.crossings) {
+      const [mx, mz] = [z.x + (z.ux * z.w) / 2, z.z + (z.uz * z.w) / 2];
+      if (Math.hypot(mx - c.x, mz - c.z) > look + z.w / 2 + 6) continue;
+      const gap = this.gapToZebra(c, z, look);
+      if (gap !== null) follow(Math.max(0.05, gap), v, 0.9);
+    }
+
     if (c.halted > 0) {
       c.halted -= dt;
       acc = -7;
@@ -475,6 +486,34 @@ export class TrafficSim {
         const v = (pf.x - pt.x) * p.dx * p.speed + (pf.z - pt.z) * p.dz * p.speed;
         return { gap: Math.max(0.1, d - front - 0.4), along: Math.max(0, v) };
       }
+    }
+    return null;
+  }
+
+  /** 渡る人の前を横切ることになる横断歩道の、手前までの距離。渡り終えた所や、まだ遠い人の前は通ってよい */
+  private gapToZebra(c: AiCar, z: Crossing, look: number): number | null {
+    const front = c.length / 2;
+    let lane: Lane | null = c.lane;
+    let base = c.s;
+    let inside = true;
+    for (let d = front - 0.3; d < look + front; d += 0.8) {
+      let s = base + d;
+      while (lane && s > lane.len) {
+        s -= lane.len;
+        base -= lane.len;
+        lane = lane === c.lane ? c.next : lane.next.length ? this.net.lanes[lane.next[0]] : null;
+      }
+      if (!lane) return null;
+      pointAt(lane, s, pt);
+      const [a, b] = [pt.x - z.x, pt.z - z.z];
+      const t = a * z.ux + b * z.uz;
+      if (Math.abs(a * z.uz - b * z.ux) > 2.4 || t < -1 || t > z.w + 1) {
+        inside = false;
+        continue;
+      }
+      // もう横断歩道に入っている車は、目の前の人だけを待って、抜けていく
+      const reach = inside ? 2.4 : 5.5;
+      if (z.people.some((p) => { const k = (t - p.t) * p.dir; return !(inside && p.held) && k > (inside ? 0.6 : -1.7) && k < reach; })) return d - front - 0.5;
     }
     return null;
   }

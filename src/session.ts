@@ -3,10 +3,12 @@ import { LAYER } from './car/layers';
 import { Mirrors, type ViewKey } from './car/mirrors';
 import { PlayerCar } from './car/player';
 import type { Look } from './input/controls';
-import { box, ColliderGrid, type Collider } from './physics/ground';
+import { box, circle, ColliderGrid, type Collider } from './physics/ground';
 import { carById } from './physics/specs';
 import { Vehicle } from './physics/vehicle';
 import type { Settings } from './settings';
+import { PeopleSim } from './traffic/people';
+import { PeopleView } from './traffic/people-view';
 import { TrafficSim } from './traffic/sim';
 import { TrafficView } from './traffic/view';
 import { turnBack } from './turnback';
@@ -29,6 +31,10 @@ export type CameraMode = 'cockpit' | 'chase' | 'top' | 'menu' | 'result';
 let ginza: GinzaData | null = null;
 const BUILD: Record<string, (m: Materials) => World | Promise<World>> = { school: buildSchool, parking: buildParking, city: buildCity, suburb: buildSuburb, ginza: (m) => buildGinza(m, ginza!), route: (m) => buildRoute(m, webSource()) };
 const OTHER_CAR = '他の車';
+const WALKER = '歩行者';
+const CYCLIST = '自転車';
+/** 出す歩行者と自転車の数と、出す範囲 [m] */
+const PEOPLE = { low: [42, 7, 100], mid: [95, 16, 150], high: [130, 22, 180] } as const;
 const PARKED = '停車中の車';
 
 /** 画面に重ねて出すミラーの枠（画面左上からの px） */
@@ -80,6 +86,8 @@ export class Session {
   private mats: Materials | null = null;
   private traffic: TrafficSim | null = null;
   private trafficView: TrafficView | null = null;
+  private people: PeopleSim | null = null;
+  private peopleView: PeopleView | null = null;
   private mirrors!: Mirrors;
   private grid!: Pick<ColliderGrid, 'near'>;
   /** まわりの街を取り寄せているので、車を止めて待っている */
@@ -277,6 +285,12 @@ export class Session {
     this.traffic = new TrafficSim(w.lanes, w.signals, n, this.vehicle.origin(new Vector3()), w.id === 'suburb' || w.id === 'city' || w.id === 'ginza' || w.id === 'route' ? undefined : [0, 1, 2, 3], w.roam);
     this.trafficView = new TrafficView(this.traffic, w.ground, this.quality === 'high');
     this.scene.add(this.trafficView.group);
+    if (!w.walk) return;
+    const [walkers, bikes, reach] = PEOPLE[this.quality];
+    this.people = new PeopleSim(w.walk, walkers, bikes, reach, this.vehicle.origin(new Vector3()));
+    this.traffic.crossings = this.people.crossings;
+    this.peopleView = new PeopleView(this.people, w.ground, this.quality === 'high');
+    this.scene.add(this.peopleView.group);
   }
 
   private disposeCar() {
@@ -287,6 +301,11 @@ export class Session {
   }
 
   private disposeTraffic() {
+    if (this.peopleView) {
+      this.scene.remove(this.peopleView.group);
+      this.peopleView.dispose();
+      this.people = this.peopleView = null;
+    }
     if (!this.trafficView) return;
     this.scene.remove(this.trafficView.group);
     this.trafficView.dispose();
@@ -352,6 +371,9 @@ export class Session {
       if (this.traffic) for (const c of this.traffic.cars) {
         if (Math.hypot(c.x - this.at.x, c.z - this.at.z) < reach + c.length) this.near.push(box(c.x, c.z, 0.86, c.length / 2, c.yaw, OTHER_CAR));
       }
+      if (this.people) for (const p of this.people.people) {
+        if (p.on && Math.hypot(p.x - this.at.x, p.z - this.at.z) < reach + 1) this.near.push(p.bike ? box(p.x, p.z, 0.25, 0.8, p.yaw, CYCLIST) : circle(p.x, p.z, 0.26, WALKER));
+      }
       v.advance(dt, w.ground, this.near);
       if (v.impact) {
         const hit = v.impact;
@@ -361,6 +383,7 @@ export class Session {
           this.onImpact(hit.label, hit.speed);
         }
         this.lastHit = this.time;
+        if (hit.label === WALKER || hit.label === CYCLIST) this.people?.startle(this.at.x, this.at.z);
         if (hit.label === OTHER_CAR && this.traffic) {
           let best = this.traffic.cars[0];
           const far = (c: { x: number; z: number }) => Math.hypot(c.x - this.at.x, c.z - this.at.z);
@@ -376,7 +399,10 @@ export class Session {
     const dz = -Math.cos(yaw);
     w.signals?.update(dt);
     const mid = f.z(f.L / 2); // 車体の中央は車軸の中央と少しずれる
-    this.traffic?.update(dt, { x: this.at.x - dx * mid, z: this.at.z - dz * mid, dx, dz, speed: v.speed, length: v.spec.length, width: v.spec.width, blinker: d.hazard ? 0 : d.blinker });
+    const me = { x: this.at.x - dx * mid, z: this.at.z - dz * mid, dx, dz, speed: v.speed, length: v.spec.length, width: v.spec.width, blinker: d.hazard ? 0 : d.blinker };
+    this.traffic?.update(dt, me);
+    this.people?.update(dt, this.at, me, this.traffic!.cars);
+    this.peopleView?.update(this.env.wet, this.eye);
     this.trafficView?.update(this.env.night, this.env.wet, this.time % 0.72 < 0.38, this.eye);
     w.update?.(dt, this.time);
 

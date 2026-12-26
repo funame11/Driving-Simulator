@@ -102,7 +102,7 @@ export class Menu {
       settings: h('div', {},
         f.toggle('guide', '手順の案内', 'light'),
         f.toggle('ready', 'エンジンをかけた状態ではじめる', 'light'),
-        f.toggle('traffic', '他の車を走らせる', 'traffic'),
+        f.toggle('traffic', '他の車と歩行者を出す', 'traffic'),
         f.toggle('miniMap', '走りながら小さい地図を出す', 'light'),
         f.toggle('voice', 'ナビの案内を読み上げる', 'light'),
         f.range('volume', '音量', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
