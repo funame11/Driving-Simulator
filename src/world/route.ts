@@ -7,11 +7,12 @@ import { getQuality, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
+import { atStation } from './ayase-site';
 import { overSides } from './route-over';
 import { realView, routeLatLon } from './real';
 import { NO_NAMES, parseNames } from './route-signs';
 import { profile, routeLanes } from './route-roads';
-import { buildTile, routeSignals, SIGNAL_CELL, type Mouth, type Plan, type TileParts } from './route-tile';
+import { buildTile, routeSignals, SIGNAL_CELL, type Cycle, type Mouth, type Plan, type TileParts } from './route-tile';
 import type { World } from './types';
 
 /** 読み込み中か、読み込んだ区画 */
@@ -62,6 +63,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   };
   const number = new Map(ix.edges.map((e, i) => [e, i]));
   m.streamed = true;
+  m.town.value = 1;
   const root = still(new Group());
   const size = ix.tile;
   const low = getQuality() === 'low';
@@ -123,12 +125,18 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     roofs.set(q, [...(roofs.get(q) ?? []), [x, o.z[i], o.w / 2 + 4]]);
   });
   const covered = (x: number, z: number) => {
+    if (atStation(x, z)) return true;
     const [u, v] = [Math.floor(x / C), Math.floor(z / C)];
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [a, b, r] of roofs.get(key(u + i, v + j)) ?? []) if (Math.hypot(a - x, b - z) < r) return true;
     return false;
   };
+  const cycle = new Map<RouteEdge, Cycle[]>();
+  for (const [i, side, kind, from, to] of ix.cyc ?? []) {
+    const e = ix.edges[i];
+    if (e) cycle.set(e, [...(cycle.get(e) ?? []), { side: side ? -1 : 1, lane: kind === 1, from, to }]);
+  }
   const plan: Plan = {
-    over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
+    cycle, over, covered, ix, m, water, approaches, mouths, height, base, nearLane: (x, z, r) => net.close(x, z, r),
     nearMain: (x, z) => Math.min(200, nearest(x, z, 3).d),
     toMain: (x, z) => {
       const { d, hit } = nearest(x, z, 3);

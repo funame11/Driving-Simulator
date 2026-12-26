@@ -6,11 +6,13 @@ from shapely.geometry import box,Polygon,Point,LineString,MultiPolygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 from geo import *
+from landmark import WHOLE
 from area import *
 from height import heights,rings,STEP
 import net
 from graph import clearance,flyover
 from over import structures
+from cycle import cycles
 def pack(arrays,meta={}):
     head={};blob=b''
     for k,a in arrays.items():
@@ -133,7 +135,13 @@ def shape(r):
         a=g.area;c=g.representative_point()
         if a<5 or not inner.contains(c):continue
         loc=RC.get((int(c.x//TILE),int(c.y//TILE)))
-        if loc is None or g.intersection(loc).area>a*.3 or g.intersects(BX['cv']) and (g.intersection(BX['cv']).area>2.5 or g.intersection(BX['lane']).area>.1):continue     # 新しい道のところに残っている古い建物
+        if loc is None or WHOLE.contains(c):continue
+        # 道にかかるところは切り取る。地図にない新しい道に大きくかかるのは、もうない建物
+        if BX['new'].intersects(g) and BX['new'].intersection(g).area>a*.25:continue
+        if loc.intersects(g) or BX['cv'].intersects(g):
+            g=max(polys(g.difference(shapely.clip_by_rect(loc,*g.buffer(1).bounds).buffer(.12)).difference(shapely.clip_by_rect(BX['cv'],*g.buffer(2).bounds).buffer(.6)).buffer(-.6).buffer(.6,join_style=2)),key=lambda q:q.area,default=None)
+            if g is None or g.area<min(14,a*.6):continue
+            g=Polygon(g.exterior);a=g.area;c=g.representative_point()
         m=g.minimum_rotated_rectangle;p=np.array(m.exterior.coords);u,v=p[1]-p[0],p[2]-p[1];lu,lv=np.hypot(*u),np.hypot(*v)
         if lv>lu:u,lu,lv=v,lv,lu
         rot=-math.atan2(u[1],u[0]);sl=lu/max(lv,.5);dm=to(c,bt,bs).length;b=t.get('building','');lvls=t.get('building:levels','');lvls=int(lvls) if lvls.isdigit() else 0
@@ -183,7 +191,7 @@ def buildings(F,nd,wy,R,E,parking):
     def to(c,t,s):return shapely.shortest_line(c,s[t.nearest(c)])
     pk=unary_union(parking) if parking else Polygon()
     global BX
-    cv=F['cv'];shapely.prepare(cv);shapely.prepare(F['lane']);BX=dict(cv=cv,lane=F['lane'],rest=rest,sv=survey(P),tag=tag,inner=inner,RC=RC,to=to,bt=bt,bs=bs,et=et,es=es,pk=pk);n=len(rest);k=n//32+1
+    cv=F['cv'];shapely.prepare(cv);shapely.prepare(F['lane']);shapely.prepare(F['new']);BX=dict(new=F['new'],cv=cv,lane=F['lane'],rest=rest,sv=survey(P),tag=tag,inner=inner,RC=RC,to=to,bt=bt,bs=bs,et=et,es=es,pk=pk);n=len(rest);k=n//32+1
     with ProcessPoolExecutor(4) as ex:out=[b for q in ex.map(shape,[(a,min(n,a+k)) for a in range(0,n,k)]) for b in q]
     return out
 def roofs(B):
@@ -489,12 +497,14 @@ def decks(E,HT):
                 q=7;f=np.array([w[max(0,m-q):m+q+1].min() for m in range(len(w))]);e['LR'][k][I]=np.array([f[max(0,m-q):m+q+1].mean() for m in range(len(w))])
 def edges(E):
     o=[];cm=lambda a:[round(float(v)*100) for v in a];dl=lambda a:[a[0]]+[b-c for c,b in zip(a,a[1:])]
-    for e in E:o.append(dict(a=e['a'],b=e['b'],name=e['name'],x=dl(cm(e['C'][:,0])),z=dl(cm(e['C'][:,1])),h=dl(cm(e['h'] if 'h' in e else e['s']*0)),car=[round(float(v)*20) for v in e['car']],L=[round(float(v)*20) for v in e['LR'][0]],R=[round(float(v)*20) for v in e['LR'][1]],lw=e['lw'],sh=e['sh'],two=bool(e['two']),pk=e['pk'],taper=e['taper'],stop=[round(float(v),1) for v in e['stop']],flare=e['flare'],bridge=[[round(float(q),1) for q in b] for b in e['bridge']],limit=e['limit'],big=e['big'],both=e['both'],n=e['nl'],ow=int(e['ow']),inner=int(e['inner'])))
+    # 橋の手すりの位置をまだ決めていないうちは、道の面の端を使う
+    side=lambda e,k:e['LR'][k] if 'LR' in e else e['W'][:,k]
+    for e in E:o.append(dict(a=e['a'],b=e['b'],name=e['name'],x=dl(cm(e['C'][:,0])),z=dl(cm(e['C'][:,1])),h=dl(cm(e['h'] if 'h' in e else e['s']*0)),car=[round(float(v)*20) for v in e['car']],L=[round(float(v)*20) for v in side(e,0)],R=[round(float(v)*20) for v in side(e,1)],lw=e['lw'],sh=e['sh'],two=bool(e['two']),pk=e['pk'],taper=e['taper'],stop=[round(float(v),1) for v in e['stop']],flare=e['flare'],bridge=[[round(float(q),1) for q in b] for b in e['bridge']],limit=e['limit'],big=e['big'],both=e['both'],n=e['nl'],ow=int(e['ow']),inner=int(e['inner'])))
     return o
 points=lambda N:[dict(x=round(n['x'],2),z=round(n['z'],2),h=round(float(n.get('h',0)),2),signal=n['signal'],end=n['end'],c=n['c'],**({'name':n['name']} if n.get('name') else {})) for n in N]
 def index():
     decks(S['E'],S['H'])
-    return dict(nodes=points(S['N']),edges=edges(S['E']),tiles=TILES,tile=TILE,
+    return dict(cyc=cycles(S['E'],*net.load()),nodes=points(S['N']),edges=edges(S['E']),tiles=TILES,tile=TILE,
       side=[[round(float(v),2) for v in t] for t in S['tr']],rail=[np.round(r,2).tolist() for r in S['rail']],bridges=[[np.round(np.array(p),2).tolist(),w] for p,w in S['br']],over=S['over'],spawns=spawns(),signals=signals(),stops=[[round(x,1),round(z,1),t['highway'],t.get('name','')] for x,z,t in S['pts']])
 if __name__=='__main__':
     out=sys.argv[1];os.makedirs(out,exist_ok=True);t0=time.time()

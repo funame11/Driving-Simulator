@@ -1,3 +1,4 @@
+import { atStation } from './ayase-site';
 import { SRGBColorSpace, Texture } from 'three';
 import { GRASS, ROAD, WALK, type Surface } from '../physics/ground';
 import { gunzip, unpack } from './ginza-data';
@@ -61,6 +62,8 @@ export interface RouteIndex {
   /** 信号機の柱 [道の番号, 端, x, z, 横の距離] */
   signals: [number, number, number, number, number][];
   over: Over[];
+  /** 自転車の通るところ [道の番号, 左 0 / 右 1, 青い帯 1 / 矢羽根 2, はじめ, 終わり] */
+  cyc?: [number, 0 | 1, 1 | 2, number, number][];
   /** 出発する場所 [名前, 道の番号, 位置, b へ向かうなら 1] */
   spawns: [string, number, number, number][];
   v: string;
@@ -193,9 +196,16 @@ export class TileData {
     return this.kind[j * SIDE + i];
   }
 
-  /** 草の生える、土の見えている所か。橋の脇と水面を除く */
+  /** 店の前の舗装 [x, y, z, 幅の半分, 奥行きの半分, 向き] */
+  readonly paved: number[][] = [];
+
+  /** 草の生える、土の見えている所か。橋の脇と水面と、舗装した所を除く */
   bare(x: number, z: number) {
-    if (this.kindAt(x, z) !== 0) return false;
+    if (this.kindAt(x, z) !== 0 || atStation(x, z)) return false;
+    for (const [px, , pz, hw, hd, rot] of this.paved) {
+      const [dx, dz, c, s] = [x - px, z - pz, Math.cos(rot), Math.sin(rot)];
+      if (Math.abs(dx * c - dz * s) < hw && Math.abs(dx * s + dz * c) < hd) return false;
+    }
     const y = this.under(x, z);
     return Math.abs(this.base(x, z) - y) < 0.3 && y * 100 > this.wet;
   }

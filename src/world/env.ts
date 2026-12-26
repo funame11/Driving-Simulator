@@ -89,6 +89,15 @@ export class Environment {
 
   apply(time: TimeOfDay, weather: Weather, far: number, useEnvMap: boolean, skyline: 'hills' | 'town' | 'plain' = 'town') {
     const m = { ...MOODS[time], ...(weather === 'rain' ? RAIN[time] : null) };
+    // 現実の街では、写真と同じくらい日なたと日かげの差をつける（実際の写真の明るさの平均とばらつきに合わせた）
+    if (skyline === 'plain' && weather === 'clear' && time !== 'night') {
+      const k = time === 'day' ? 1 : 0.4;
+      m.sunPower *= 1 + (useEnvMap ? 0.7 : 0.27) * k;
+      // 軽い画質には影と空の映り込みがないので、日かげの面がつぶれないように空の光を足す
+      m.ambient *= 1 + (useEnvMap ? -0.4 : 0.73) * k;
+      m.env *= 1 - 0.38 * k;
+      m.exposure *= 1 + 0.28 * k;
+    }
     this.night = time === 'night' ? 1 : time === 'evening' ? 0.45 : 0;
     this.wet = weather === 'rain';
     this.exposure = m.exposure;
