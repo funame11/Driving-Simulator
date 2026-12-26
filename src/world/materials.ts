@@ -50,6 +50,8 @@ export function rng(seed: number) {
 
 /** スマホやタブレット。画面が小さく、使えるメモリーも少ない */
 export const HAND = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/** タブレットより小さい画面。細かい絵を使っても、違いが見えない */
+export const PHONE = HAND && Math.min(screen.width, screen.height) < 600;
 
 export interface MatOptions {
   color?: number;
