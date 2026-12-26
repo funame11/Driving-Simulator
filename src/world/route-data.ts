@@ -61,6 +61,8 @@ export interface RouteIndex {
   /** 信号機の柱 [道の番号, 端, x, z, 横の距離] */
   signals: [number, number, number, number, number][];
   over: Over[];
+  /** 自転車の通るところ [道の番号, 左 0 / 右 1, 青い帯 1 / 矢羽根 2, はじめ, 終わり] */
+  cyc?: [number, 0 | 1, 1 | 2, number, number][];
   /** 出発する場所 [名前, 道の番号, 位置, b へ向かうなら 1] */
   spawns: [string, number, number, number][];
   v: string;

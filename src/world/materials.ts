@@ -237,20 +237,23 @@ export class Materials {
   readonly texts = new Map<string, Lit>();
   private wet = { value: 0 };
   private dusk = { value: 0 };
+  /** 現実の街では 1。舗装をなめらかで濃い色に、白線をはっきりさせる */
+  readonly town = { value: 0 };
   night = 0;
 
   constructor() {
     const fine = quality !== 'low';
     const n = (name: string) => (fine ? photo(name, true) : null);
     this.asphalt = this.own(shade(mat({ map: photo('asphalt'), color: photo('asphalt') ? 0xffffff : 0x6a6c6e, normal: n('asphalt-n'), bump: 0.7, rough: 0.92 }), 'asphalt', {
-      uniforms: { wet: this.wet },
-      head: 'uniform float wet;',
+      uniforms: { wet: this.wet, town: this.town },
+      head: 'uniform float wet; uniform float town;',
       color: `
         float big = vnoise(vWp.xz * 0.11) * 0.6 + vnoise(vWp.xz * 0.43 + 7.0) * 0.4;
         #ifdef USE_MAP
           diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv.yx * 0.37 + 0.31).rgb, 0.45);
         #endif
-        diffuseColor.rgb *= 0.86 + 0.24 * big;
+        // 街の舗装は、粒の目立たない、濃い灰色。タイヤの通るところと補修のむらだけが残る
+        diffuseColor.rgb = mix(diffuseColor.rgb * (0.86 + 0.24 * big), mix(vec3(0.062, 0.062, 0.066), diffuseColor.rgb * 0.62, 0.35) * (0.9 + 0.2 * big), town);
         float oil = smoothstep(0.72, 0.9, vnoise(vWp.xz * 0.9 + 31.0)) * 0.1;
         diffuseColor.rgb *= (1.0 - oil) * mix(1.0, 0.55, wet);`,
       rough: `
@@ -275,14 +278,16 @@ export class Materials {
       rough: 'roughnessFactor = mix(roughnessFactor, 0.35, wet);',
     }));
     this.paint = this.own(shade(mat({ map: photo('asphalt'), vertexColors: true, rough: 0.75, layer: 2 }), 'paint', {
+      uniforms: { town: this.town },
+      head: 'uniform float town;',
       color: `
         // 塗装のかすれ。粒の出っぱったところから剥げていく
         #ifdef USE_MAP
           float gr = texture2D(map, vWp.xz * 0.61).g;
           float worn = smoothstep(0.42, 0.8, vnoise(vWp.xz * 1.3) * 0.62 + vnoise(vWp.xz * 6.0) * 0.38);
           float chip = smoothstep(0.17, 0.2, gr + worn * 0.13 - 0.06) * worn;
-          diffuseColor.rgb = vColor.rgb * (0.9 + 0.1 * vnoise(vWp.xz * 3.0)) * (0.8 + gr);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17), clamp(chip, 0.0, 1.0) * 0.72);
+          diffuseColor.rgb = vColor.rgb * (0.9 + 0.1 * vnoise(vWp.xz * 3.0)) * mix(0.8 + gr, 0.94 + gr * 0.35, town);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(mix(0.17, 0.075, town)), clamp(chip, 0.0, 1.0) * mix(0.72, 0.4, town));
         #endif`,
     }));
     const dust = `

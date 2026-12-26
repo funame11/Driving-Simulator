@@ -3,6 +3,7 @@ import { box, circle, type Collider } from '../physics/ground';
 import { CARS } from '../physics/specs';
 import { Builder, linear, still, type P3 } from './builder';
 import { Kit, WHITE, YELLOW } from './kit';
+import { ayase } from './landmark-ayase';
 import { getQuality, orderOf, rng, type Materials } from './materials';
 import { CAR_COLORS } from './props';
 import { tileBuildings, type ToMain } from './route-buildings';
@@ -19,6 +20,12 @@ import { stain } from './street-build';
 /** 道沿いの、脇道が口をあけているところ */
 export interface Mouth { s: number; side: 1 | -1; half: number }
 
+/** 自転車の通るところ。side は左が 1。lane は青い帯、そうでなければ矢羽根 */
+export interface Cycle { side: 1 | -1; lane: boolean; from: number; to: number }
+/** 青い帯の幅 [m] */
+const CYCLE = 1.3;
+const BLUE = 0x4d6ba6;
+
 /** 区画を作るときに、道全体から引く情報 */
 export interface Plan {
   ix: RouteIndex;
@@ -26,6 +33,7 @@ export interface Plan {
   water: Material;
   approaches: Approach[];
   mouths: Map<RouteEdge, Mouth[]>;
+  cycle: Map<RouteEdge, Cycle[]>;
   /** どの区画の上でも使える高さ */
   height: (x: number, z: number) => number;
   base: (x: number, z: number) => number;
@@ -161,7 +169,9 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   const [mx, mz] = [t.x0 + t.size / 2, t.z0 + t.size / 2];
   for (const e of P.ix.edges) {
     if (!e.x.some((x, i) => Math.abs(x - mx) < reach && Math.abs(e.z[i] - mz) < reach)) continue;
-    paintEdge(e, P, p, t, inside);
+    const cyc = P.cycle.get(e) ?? [];
+    paintEdge(e, P, p, t, inside, cyc);
+    cycleLane(e, P, p, t, inside, cyc);
     wear(e, p, t, inside);
     furnish(e, P, k, t, out, inside, free);
     bridge(P, e, t, k, colliders, inside);
@@ -176,6 +186,7 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   for (const [x, z, kind, name] of P.ix.stops) if (kind === 'bus_stop' && inside(x, z)) busStop(x, z, name, k, t, board, colliders, free);
   yield* railway(P, t, k, inside);
   yield* buildOver(P.over, t, k, colliders, inside);
+  yield* ayase(k, t, P.over, colliders, inside, P.nearLane);
   yield* fences(t, k, colliders, (x, z) => P.nearMain(x, z) < 26 && fronts.some(([a, b]) => Math.hypot(a - x, b - z) < 16) && walls.some((c) => Math.hypot(c.x - x, c.z - z) < Math.hypot(c.hx, c.hz) + 2));
 
   // ---- 駐車場 ----
@@ -326,8 +337,32 @@ function wear(e: RouteEdge, p: Kit, t: TileData, inside: (x: number, z: number) 
 
 const shiftAt = (q: At, o: number): XZ => [q.x + q.lx * o, q.z + q.lz * o];
 
+/** 自転車の青い帯と「自転車専用」の文字、または矢羽根 */
+function cycleLane(e: RouteEdge, P: Plan, p: Kit, t: TileData, inside: (x: number, z: number) => boolean, cyc: Cycle[]) {
+  const [N0, N1] = [P.ix.nodes[e.a], P.ix.nodes[e.b]];
+  const [a, b] = [N0.end ? 0 : Math.max(e.stop[0], e.flare[0] + 1), e.len - (N1.end ? 0 : Math.max(e.stop[1], e.flare[1] + 1))];
+  const road = (x: number, z: number) => !inside(x, z) || (t.kindAt(x, z) === 1 && t.walk(x, z) < 0.05);
+  for (const c of cyc) {
+    const [s0, s1] = [Math.max(a, c.from), Math.min(b, c.to)];
+    const back = c.side < 0 ? Math.PI : 0;
+    for (let s = s0, n = 0; s < s1 - 1; s += 4, n++) {
+      if (c.lane) {
+        const [q, r] = [along(e, s), along(e, Math.min(s1, s + 4))];
+        const [u, v] = [shiftAt(q, c.side * (q.car / 2 - 0.05 - CYCLE / 2)), shiftAt(r, c.side * (r.car / 2 - 0.05 - CYCLE / 2))];
+        if (inside((u[0] + v[0]) / 2, (u[1] + v[1]) / 2) && road(...u) && road(...v)) p.line([u, v], CYCLE, BLUE);
+        if (n % 20 === 6 && inside(...u) && road(...u)) p.text('自転車専用', u[0], u[1], q.yaw + back, 0.8, 4.6);
+      } else if (n % 2 === 0) {
+        const q = along(e, s + 2);
+        const [x, z] = shiftAt(q, c.side * (q.car / 2 - Math.max(e.sh * 0.5, 0.25) - 0.5));
+        if (!inside(x, z) || !road(x, z)) continue;
+        for (const m of [-1, 1]) p.shape(x, z, q.yaw + back, [[m * 0.38, 0.35], [m * 0.38, 0.95], [0, 0.35], [0, -0.45]], 0x3f78c4);
+      }
+    }
+  }
+}
+
 /** 中央線・車道の外側の線 */
-function paintEdge(e: RouteEdge, P: Plan, p: Kit, t: TileData, inside: (x: number, z: number) => boolean) {
+function paintEdge(e: RouteEdge, P: Plan, p: Kit, t: TileData, inside: (x: number, z: number) => boolean, cyc: Cycle[]) {
   const gaps = P.mouths.get(e) ?? [];
   const [N0, N1] = [P.ix.nodes[e.a], P.ix.nodes[e.b]];
   const from = N0.end ? 0 : e.flare[0] + 3;
@@ -351,7 +386,8 @@ function paintEdge(e: RouteEdge, P: Plan, p: Kit, t: TileData, inside: (x: numbe
   };
   // 外側の線
   if (e.sh > 0.25) for (const side of [1, -1] as const) {
-    run(from, to, (_, q) => side * (q.car / 2 - e.sh), 0.15, WHITE, undefined, (s) => gaps.some((g) => g.side === side && Math.abs(g.s - s) < g.half + 1.6));
+    const wide = (s: number) => cyc.some((c) => c.lane && c.side === side && s >= c.from && s <= c.to);
+    run(from, to, (s, q) => side * (q.car / 2 - (wide(s) ? Math.max(e.sh, CYCLE + 0.08) : e.sh)), 0.15, WHITE, undefined, (s) => gaps.some((g) => g.side === side && Math.abs(g.s - s) < g.half + 1.6));
   }
   if (!e.big && e.lw < 2.7) return;
   // 中央線：右折レーンのところでは、対向車線の側へずれる
