@@ -8,7 +8,7 @@ test('家の前の敷き物は、道の上に出ない', async () => {
   const { w } = await open();
   const bad = new Set<string>();
   let n = 0;
-  for (const [cx, cz] of [[-1244, 11924], [-1480, 11219], [-1190, 11010]]) {
+  for (const [cx, cz] of [[-1244, 11924], [-1480, 11219], [-1450, 10890]]) {
     await w.load!(cx, cz);
     const v = new Vector3();
     w.root.updateMatrixWorld(true);

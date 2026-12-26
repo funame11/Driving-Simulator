@@ -237,10 +237,12 @@ function yard(k: Kit, t: TileData, f: Faces['front'], w: number, r: () => number
   /** 壁から道や隣の家までの奥行き [m]。敷けなければ 0 */
   const reach = (u: number) => {
     let D = 0;
-    for (; D < 5.2; D += 0.2) {
-      const [x, , z] = f.at(u, 0, D + 0.3);
+    // 壁の足もとが、もう道の上のこともある
+    for (let o = 0; o < 5.4; o += 0.2) {
+      const [x, , z] = f.at(u, 0, o);
       if (!inside(x, z)) return 0;
-      if (t.kindAt(x, z) !== 0 || !vacant(x, z)) break;
+      if (t.kindAt(x, z) !== 0 || (o > 0.19 && !vacant(x, z))) break;
+      D = o;
     }
     return D;
   };
@@ -257,12 +259,13 @@ function yard(k: Kit, t: TileData, f: Faces['front'], w: number, r: () => number
   const step = wide / n;
   const a = fin * STEP + 40;
   const P = (u: number, o: number): P3 => { const [x, , z] = f.at(u, 0, o); return [x, k.h(x, z) + 0.026, z]; };
-  const at = Array.from({ length: n + 1 }, (_, i) => reach(mid - wide / 2 + Math.min(wide - 0.05, Math.max(0.05, i * step))));
+  const U = Array.from({ length: n + 1 }, (_, i) => mid - wide / 2 + i * step);
+  const at = U.map(reach);
   // 道の縁は 1 m の升目なので、両どなりに合わせて、ぎざぎざをならす
   const deep = at.map((d, i) => (d ? Math.min(d, (at[i - 1] ?? d) + 0.5, (at[i + 1] ?? d) + 0.5) : 0));
   const far = Math.max(...deep);
   for (let i = 0; i < n; i++) {
-    const [u0, u1, d0, d1] = [mid - wide / 2 + i * step, mid - wide / 2 + (i + 1) * step, deep[i], deep[i + 1]];
+    const [u0, u1, d0, d1] = [U[i], U[i + 1], deep[i], deep[i + 1]];
     if (Math.min(d0, d1) < 0.8) continue;
     const m = Math.ceil(Math.max(d0, d1) / 2.6);
     for (let j = 0; j < m; j++) {
