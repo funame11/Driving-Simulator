@@ -1,4 +1,5 @@
 import { circle, type Collider } from '../physics/ground';
+import { atStation } from './ayase-site';
 import { pick, type Face } from './buildings';
 import type { Kit } from './kit';
 import type { TileData, XZ } from './route-data';
@@ -29,6 +30,7 @@ export function towerSpot(list: Tenant[], x: number, z: number, road: { x: numbe
 export function placeTower(k: Kit, sheet: TileSigns, o: Tower, t: TileData, colliders: Collider[], used: XZ[]) {
   const [x, z] = [o.x, o.z];
   if (x < t.x0 || z < t.z0 || x >= t.x0 + t.size || z >= t.z0 + t.size || t.kindAt(x, z) === 1 || t.walk(x, z) > -0.4) return;
+  if (atStation(x, z)) return;
   if (used.some(([a, b]) => Math.hypot(a - x, b - z) < 14)) return;
   for (const c of colliders) {
     const [dx, dz] = [x - c.x, z - c.z];

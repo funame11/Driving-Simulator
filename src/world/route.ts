@@ -7,6 +7,7 @@ import { getQuality, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
+import { atStation } from './ayase-site';
 import { overSides } from './route-over';
 import { realView, routeLatLon } from './real';
 import { NO_NAMES, parseNames } from './route-signs';
@@ -124,6 +125,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     roofs.set(q, [...(roofs.get(q) ?? []), [x, o.z[i], o.w / 2 + 4]]);
   });
   const covered = (x: number, z: number) => {
+    if (atStation(x, z)) return true;
     const [u, v] = [Math.floor(x / C), Math.floor(z / C)];
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [a, b, r] of roofs.get(key(u + i, v + j)) ?? []) if (Math.hypot(a - x, b - z) < r) return true;
     return false;

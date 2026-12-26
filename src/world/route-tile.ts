@@ -3,6 +3,7 @@ import { box, circle, type Collider } from '../physics/ground';
 import { CARS } from '../physics/specs';
 import { Builder, linear, still, type P3 } from './builder';
 import { Kit, WHITE, YELLOW } from './kit';
+import { atGate } from './ayase-site';
 import { ayase } from './landmark-ayase';
 import { getQuality, orderOf, rng, type Materials } from './materials';
 import { CAR_COLORS } from './props';
@@ -24,7 +25,7 @@ export interface Mouth { s: number; side: 1 | -1; half: number }
 export interface Cycle { side: 1 | -1; lane: boolean; from: number; to: number }
 /** 青い帯の幅 [m] */
 const CYCLE = 1.3;
-const BLUE = 0x4d6ba6;
+const BLUE = 0x2e4a78;
 
 /** 区画を作るときに、道全体から引く情報 */
 export interface Plan {
@@ -186,7 +187,7 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   for (const [x, z, kind, name] of P.ix.stops) if (kind === 'bus_stop' && inside(x, z)) busStop(x, z, name, k, t, board, colliders, free);
   yield* railway(P, t, k, inside);
   yield* buildOver(P.over, t, k, colliders, inside);
-  yield* ayase(k, t, P.over, colliders, inside, P.nearLane);
+  yield* ayase(k, t, P.over, colliders, inside, P.nearLane, board, p);
   yield* fences(t, k, colliders, (x, z) => P.nearMain(x, z) < 26 && fronts.some(([a, b]) => Math.hypot(a - x, b - z) < 16) && walls.some((c) => Math.hypot(c.x - x, c.z - z) < Math.hypot(c.hx, c.hz) + 2));
 
   // ---- 駐車場 ----
@@ -643,7 +644,7 @@ function furnish(e: RouteEdge, P: Plan, k: Kit, t: TileData, out: TileParts, ins
     const [a, b] = [along(e, s), along(e, s + 2)];
     const o = (q: At) => side * (q.car / 2 + 0.32);
     const [u, v] = [shiftAt(a, o(a)), shiftAt(b, o(b))];
-    if (!inside((u[0] + v[0]) / 2, (u[1] + v[1]) / 2) || t.walk(...u) < 0.12 || t.walk(...v) < 0.12) continue;
+    if (!inside((u[0] + v[0]) / 2, (u[1] + v[1]) / 2) || t.walk(...u) < 0.12 || t.walk(...v) < 0.12 || atGate(...u)) continue;
     k.guardPipe(u, v);
     out.colliders.push(box((u[0] + v[0]) / 2, (u[1] + v[1]) / 2, 0.05, 1, a.yaw, '歩道の柵'));
   }

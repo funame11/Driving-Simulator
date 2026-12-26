@@ -1,3 +1,4 @@
+import { atStation } from './ayase-site';
 import { SRGBColorSpace, Texture } from 'three';
 import { GRASS, ROAD, WALK, type Surface } from '../physics/ground';
 import { gunzip, unpack } from './ginza-data';
@@ -200,7 +201,7 @@ export class TileData {
 
   /** 草の生える、土の見えている所か。橋の脇と水面と、舗装した所を除く */
   bare(x: number, z: number) {
-    if (this.kindAt(x, z) !== 0) return false;
+    if (this.kindAt(x, z) !== 0 || atStation(x, z)) return false;
     for (const [px, , pz, hw, hd, rot] of this.paved) {
       const [dx, dz, c, s] = [x - px, z - pz, Math.cos(rot), Math.sin(rot)];
       if (Math.abs(dx * c - dz * s) < hw && Math.abs(dx * s + dz * c) < hd) return false;

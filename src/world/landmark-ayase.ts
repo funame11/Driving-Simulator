@@ -1,45 +1,26 @@
 import { box, circle, type Collider } from '../physics/ground';
 import type { P3 } from './builder';
-import { FRONT, shopfronts } from './buildings';
+import { Face, FRONT, shopfronts } from './buildings';
 import { FONT, type Kit } from './kit';
-import { getQuality } from './materials';
+import { getQuality, rng } from './materials';
+import { EAST, eave, lerp, north, south, TRACK, WEST, X0, X1 } from './ayase-site';
 import type { Over, TileData, XZ } from './route-data';
+import type { TileSigns, Tenant } from './route-signs';
+import { storefront } from './street-front';
+import { SKIN, STEP } from './street-skin';
 
 /**
  * 綾瀬駅と、川の手通りをまたぐ橋。場所は航空写真と地図、形は現地の写真を手本にして、手で作ったもの。
  * この範囲には、地図から自動で作る道・建物・高架を置かない（tools/route/landmark.py と同じ場所にする）
  */
-const X0 = -1516;
-const X1 = -1127;
-/** 5 本の線路。北から、緩行線の下り・折り返し・上り、快速線の下り・上り */
-const XS = [-1530, -1500, -1470, -1440, -1410, -1380, -1350, -1320, -1290, -1260, -1230, -1200, -1170, -1140, -1110];
-const TRACK = [
-  [11985.2, 11977.3, 11969.5, 11964.4, 11960, 11956, 11952, 11948.2, 11944.4, 11940.5, 11937, 11933.7, 11929.8, 11926.1, 11922.4],
-  [11989.1, 11983.8, 11978.6, 11974.3, 11970.1, 11965.9, 11961.6, 11957.3, 11953.1, 11948.9, 11944.9, 11941.6, 11938.4, 11935.2, 11932.2],
-  [11993.3, 11990.1, 11987.6, 11984, 11980.1, 11976.1, 11972.1, 11968.2, 11964.4, 11960.5, 11956.6, 11952.8, 11948.9, 11944.6, 11940.6],
-  [12000.5, 11996.7, 11992.7, 11988.8, 11985, 11981.2, 11977.4, 11973.7, 11969.9, 11965.8, 11961.7, 11957.5, 11953.6, 11949.7, 11945.7],
-  [12004.5, 12000.5, 11996.6, 11993, 11989.1, 11984.9, 11981.2, 11977.5, 11973.9, 11969.6, 11965.2, 11961, 11957.3, 11953.5, 11949.8],
-];
-const lerp = (ys: number[], x: number) => {
-  const u = Math.max(0, Math.min(XS.length - 1.001, (x - XS[0]) / 30));
-  const i = Math.floor(u);
-  return ys[i] + (ys[i + 1] - ys[i]) * (u - i);
-};
-const north = (x: number) => lerp(TRACK[0], x);
-const south = (x: number) => lerp(TRACK[4], x);
-/** 北のひさしの先。東口では、横断歩道のすぐ手前まで出る */
-const eave = (x: number) => north(x) - 4 - 2 * Math.max(0, Math.min(1, (-1240 - x) / 110));
-
 /** 駅の下をくぐる綾瀬川通りの、西と東のふち */
 const underW = (z: number) => -1469 + ((z - 11950) / 55) * 7;
 const underE = (z: number) => -1424.5 + ((z - 11950) / 55) * 7;
 
-const CREAM = 0xfffaec;
+const CREAM = 0xffefd4;
 const GREEN = 0x1f8a62;
 const MINT = 0x9cc9bd;
 const TILE = 0xf0d3c4;
-const EAST = -1245;
-const WEST = -1498;
 
 type Inside = (x: number, z: number) => boolean;
 
@@ -53,6 +34,25 @@ function wall(k: Kit, m: Parameters<Kit['b']['poly']>[0], a: XZ, c: XZ, lo: numb
 function slab(k: Kit, m: Parameters<Kit['b']['poly']>[0], xa: number, xb: number, za: [number, number], zb: [number, number], y: [number, number], color: number, down = false, cast = false) {
   const p: P3[] = [[xa, y[1], zb[0]], [xb, y[1], zb[1]], [xb, y[0], za[1]], [xa, y[0], za[0]]];
   k.b.poly(m, down ? p.reverse() : p, { color, cast });
+}
+
+/** 壁の仕上げの絵を、長さと高さどおりに貼る */
+function clad(k: Kit, fin: number, a: XZ, c: XZ, lo: number, hi: number, side: 1 | -1, color: number, cast = false) {
+  const u = fin * STEP + 20 + ((((side > 0 ? a[0] : -c[0]) % 100) + 100) % 100);
+  const w = Math.hypot(c[0] - a[0], c[1] - a[1]);
+  wall(k, k.m.street().wall, a, c, lo, hi, side, color, [[u, lo + 40], [u + w, lo + 40], [u + w, hi + 40], [u, hi + 40]], cast);
+}
+
+/** うす桃色の小さなタイルの角柱 */
+function pillar(k: Kit, x: number, y: number, z: number, w: number, h: number, d = w, rot = 0) {
+  const m = pinkTile(k);
+  const [cs, sn] = [Math.cos(rot), Math.sin(rot)];
+  const at = (u: number, v: number, o: number): P3 => [x + u * cs + o * sn, y + v, z - u * sn + o * cs];
+  const P = 1.2;
+  const [a, b] = [w / 2, d / 2];
+  for (const [p, q, l] of [[[-a, b], [a, b], w], [[a, -b], [-a, -b], w], [[a, b], [a, -b], d], [[-a, -b], [-a, b], d]] as [XZ, XZ, number][]) {
+    k.b.poly(m, [at(p[0], 0, p[1]), at(q[0], 0, q[1]), at(q[0], h, q[1]), at(p[0], h, p[1])], { color: TILE, cast: true, uvs: [[0, 0], [l / P, 0], [l / P, h / P], [0, h / P]] });
+  }
 }
 
 function pinkTile(k: Kit) {
@@ -119,7 +119,7 @@ function deckHeight(over: { o: Over }[], ground: number) {
   return (x: number) => a + (b - a) * ((x - X0) / (X1 - X0));
 }
 
-export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Collider[], inside: Inside, nearLane: (x: number, z: number, r: number) => boolean) {
+export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Collider[], inside: Inside, nearLane: (x: number, z: number, r: number) => boolean, board: TileSigns, road: Kit) {
   yield* riverRoad(k, t, over, colliders, inside, nearLane);
   if (t.x0 > X1 || t.x0 + t.size < X0 || t.z0 > 12010 || t.z0 + t.size < 11915) return;
   const { b, m } = k;
@@ -127,9 +127,9 @@ export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Coll
   const G = (x: number, z: number) => k.h(x, z);
   const D = deckHeight(over, k.h(-1340, 11950));
   const S = 6;
-  const tile = pinkTile(k);
   const shop = shopfronts(k);
-  const NAMES: [string, string, string][] = [['ベーカリー', '#23356b', '#ffffff'], ['そば・うどん', '#6b2a20', '#f6ecd8'], ['書店', '#1f6a4a', '#ffffff'], ['お惣菜', '#c23c2c', '#ffffff'], ['くすり', '#f3f3ee', '#c22f2f'], ['喫茶', '#3a2c24', '#ecd9ae'], ['花', '#e9efe4', '#2f7a4a'], ['クリーニング', '#1f5fa8', '#ffffff'], ['お弁当', '#c9962e', '#3a1f14']];
+  const SHOPS: Tenant[] = [['ベーカリー', 17], ['立ち食いそば', 4], ['コンビニ', 1], ['お惣菜', 40], ['くすり', 3], ['喫茶', 6], ['花', 26], ['お弁当', 5], ['書店', 14], ['居酒屋', 7], ['携帯ショップ', 12], ['クリーニング', 40]].map(([name, kind]) => ({ name: name as string, kind: kind as number }));
+  const r = rng(Math.abs(t.x0) + 5);
   const east = (x: number) => Math.abs(x - EAST) < 12.6;
   const west = (x: number) => Math.abs(x - WEST) < 9.6;
 
@@ -150,7 +150,7 @@ export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Coll
     for (const [side, za, zc] of [[-1, na, nc], [1, sa, sc]] as const) {
       const o = side * 0.03;
       const foot = side < 0 ? Math.min(belly, G(mid, na - 1) + 5.8) : belly;
-      wall(k, m.wall, [a, za], [c, zc], foot, dy + 1.35, side, CREAM, undefined, true);
+      clad(k, SKIN.panel, [a, za], [c, zc], foot, dy + 1.35, side, CREAM, true);
       wall(k, m.metal, [a, za + o], [c, zc + o], dy + 0.42, dy + 0.78, side, GREEN);
       wall(k, m.concrete, [a, za + o * 2], [c, zc + o * 2], dy + 1.2, dy + 1.38, side, 0xcfcabc);
       wall(k, m.wall, [a, za - side * 0.3], [c, zc - side * 0.3], dy, dy + 1.38, side > 0 ? -1 : 1, 0xb9b5a8);
@@ -180,7 +180,7 @@ export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Coll
         slab(k, m.metal, x, c, [ea, ec], [north(x) - 2.6, north(c) - 2.6], [e + 1.15, e + 1.2], 0xd8d6cc, false, true);
         slab(k, m.concrete, x, c, [ea, ec], [ea + 3.8, ec + 3.8], [e, e], 0xd2cbb8, true);
         if (!low) for (let u = x + 1; u < c; u += 2) b.box(m.metal, u, e, eave(u) + 0.02, 0.05, 0.55, 0.04, { color: 0xe4e4dd, cast: false });
-        if (n % 2 === 0 && !east(x) && !nearLane(x, ea + 0.7, 0.8) && t.kindAt(x, ea + 0.7) !== 1) {
+        if (n % 2 === 0 && !east(x) && !nearLane(x, ea + 0.7, 1.15) && t.kindAt(x, ea + 0.7) !== 1) {
           b.pole(m.metal, x, g - 0.1, ea + 0.7, 0.1, 4.9, n % 4 ? 0xd9b9ae : 0x6fb3a0, 0.1, 10);
           colliders.push(circle(x, ea + 0.7, 0.13, 'ひさしの柱'));
         }
@@ -188,17 +188,15 @@ export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Coll
       if (!over_ && !east(mid) && !west(mid)) {
         const [za, zc] = [ea + 3.7, ec + 3.7];
         const top = x >= -1476 ? g + 4.7 : D(mid) - 1.4;
-        wall(k, m.wall, [x, za], [c, zc], g - 0.4, top, -1, n % 3 ? 0xdcd3c2 : 0xc9b4a2);
+        clad(k, SKIN.panel, [x, za], [c, zc], g + 3.3, top, -1, 0xe6dccb);
         const at = (v: number) => za + ((zc - za) * (v - x)) / (c - x);
-        const [p, q] = [x + 0.7, c - 0.7];
-        const kind = [3, 1, 0, 2][n % 4];
-        const uv = FRONT(kind, q - p, () => (n * 0.37) % 1);
-        wall(k, shop, [p, at(p) - 0.05], [q, at(q) - 0.05], g + 0.1, g + 2.9, -1, 0xffffff, [[uv[0], uv[1]], [uv[2], uv[1]], [uv[2], uv[3]], [uv[0], uv[3]]]);
-        const [name, bg, fg] = NAMES[n % NAMES.length];
         const yaw = Math.PI + Math.atan2(-(zc - za), c - x);
-        b.box(m.metal, mid, g + 3.05, at(mid) - 0.14, q - p, 0.95, 0.24, { rot: yaw, color: parseInt(bg.slice(1), 16), bottom: true });
-        k.plate(name, bg, fg, mid, g + 3.1, at(mid) - 0.29, yaw, Math.min(q - p - 0.6, 5.4), 0.85);
-        for (const u of [x + 0.35, c - 0.35]) b.box(tile, u, g - 0.2, at(u) - 0.12, 0.62, top - g + 0.2, 0.3, { rot: yaw, color: TILE, wallUv: 0.62, cast: false });
+        const f = new Face(k, mid, g, at(mid), yaw, 0);
+        const len = Math.hypot(c - x, zc - za);
+        // 角の店は間口いっぱい、ほかは2軒で分ける
+        const list = n % 3 ? [SHOPS[(n * 2) % SHOPS.length], SHOPS[(n * 2 + 1) % SHOPS.length]] : [SHOPS[(n * 2) % SHOPS.length]];
+        storefront(k, board, f, len - 0.9, 3.3, 3.3, list, r, { fin: SKIN.mosaic, color: 0xd9c4b4, blades: false, room: 1 });
+        for (const u of [x, c]) pillar(k, u, g - 0.2, at(u) - 0.16, 0.9, Math.min(top - g, x < -1476 ? 3.9 : 9) + 0.2, 0.5, yaw);
         colliders.push(box(mid, (za + zc) / 2 + 1, (c - x) / 2, 1, yaw, '駅の建物'));
       }
     }
@@ -208,7 +206,7 @@ export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Coll
       if (!over_) {
         const [za, zc] = [south(x) + 2.4, south(c) + 2.4];
         const g = Math.max(G(x, za + 0.8), G(c, zc + 0.8));
-        wall(k, m.wall, [x, za], [c, zc], g - 0.5, D(mid) - 1.4, 1, n % 2 ? 0xd6cfc0 : 0xc8c3b6);
+        clad(k, SKIN.plaster, [x, za], [c, zc], g - 0.5, D(mid) - 1.4, 1, n % 2 ? 0xe2dac9 : 0xd6cfc0);
         const at = (v: number) => za + ((zc - za) * (v - x)) / (c - x);
         const [p, q] = [x + 1, c - 1];
         const uv = FRONT(n % 3 === 0 ? 2 : 0, q - p, () => (n * 0.53) % 1);
@@ -239,20 +237,27 @@ export function* ayase(k: Kit, t: TileData, over: { o: Over }[], colliders: Coll
     if (!inside(x, z) || t.kindAt(x, z) === 1 || nearLane(x, z, 2.4) || [-1.2, 1.2].some((d) => t.kindAt(x + d, z) === 1)) continue;
     const g = G(x, z);
     b.box(m.concrete, x, g - 0.4, z, 1.3, D(x) - 1.5 - g + 0.4, 1.3, { color: 0xb9b4a8 });
-    b.box(tile, x, g - 0.1, z, 1.36, 2.4, 1.36, { color: TILE, wallUv: 0.62, cast: false });
+    pillar(k, x, g - 0.1, z, 1.36, 2.4);
     colliders.push(box(x, z, 0.68, 0.68, 0, '高架の柱'));
     x += 13;
   }
   yield;
 
-  if (inside(EAST, north(EAST))) { yield* eastGate(k, t, D(EAST), stationSign(k), tile, colliders); }
-  if (inside(WEST, north(WEST))) { westGate(k, t, D(WEST), stationSign(k), tile, colliders); yield; }
+  // 東口の前の、幅の広い横断歩道
+  if (inside(EAST, north(EAST) - 9)) for (let i = 0; i < 14; i++) for (let j = 0; j < 4; j++) {
+    const x = -1241.5 + (j - 1.5) * 6;
+    const z = 11924.5 - (x + 1241.5) * 0.133 + i * 0.9;
+    if ([-3, 3].some((d) => [-0.3, 0.3].some((e) => t.kindAt(x + d, z - d * 0.133 + e) !== 1 || t.walk(x + d, z - d * 0.133 + e) > -0.15))) continue;
+    road.mark(x, z, -Math.PI / 2 + 0.132, 0.45, 6.25);
+  }
+  if (inside(EAST, north(EAST))) { yield* eastGate(k, t, D(EAST), stationSign(k), colliders); }
+  if (inside(WEST, north(WEST))) { westGate(k, t, D(WEST), stationSign(k), colliders); yield; }
   yield* platforms(k, D, inside, low);
   yield* catenary(k, D, inside, low);
 }
 
 /** 口の中：床・天井・奥の壁・改札・売店 */
-function hall(k: Kit, xc: number, half: number, zf: number, depth: number, y: number, top: number, tile: ReturnType<typeof pinkTile>) {
+function hall(k: Kit, xc: number, half: number, zf: number, depth: number, y: number, top: number) {
   const { b, m } = k;
   const [a, c, z1] = [xc - half, xc + half, zf + depth];
   slab(k, m.slabs, a, c, [zf, zf], [z1, z1], [y, y], 0xc9c2b4);
@@ -268,17 +273,16 @@ function hall(k: Kit, xc: number, half: number, zf: number, depth: number, y: nu
   b.box(m.metal, xc - half * 0.2, top - 1.15, z1 - 5.6, half * 1.1, 0.6, 0.14, { color: 0x26313a, bottom: true, cast: false });
   b.box(m.glow, c - 3, y + 0.8, z1 - 0.2, 4.6, 1.3, 0.1, { color: 0x86a8b4, cast: false });
   b.box(m.glow, xc - half * 0.25, y + 1.3, z1 - 0.15, 5.5, 1.5, 0.08, { color: 0xc9c5a0, cast: false });
-  void tile;
 }
 
-function* eastGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof stationSign>, tile: ReturnType<typeof pinkTile>, colliders: Collider[]) {
+function* eastGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof stationSign>, colliders: Collider[]) {
   const { b, m } = k;
   const half = 12.4;
   const z0 = eave(EAST);
   const zf = z0 + 4.4;
   const g = Math.max(k.h(EAST - 8, z0 + 1), k.h(EAST + 8, z0 + 1));
   const [floor, top] = [g + 1.2, g + 4.7];
-  hall(k, EAST, half, zf, 17, floor, top, tile);
+  hall(k, EAST, half, zf, 17, floor, top);
   // 8 段の石の階段。北へ下りる
   for (let i = 0; i < 8; i++) {
     const y = floor - 0.15 * (i + 1);
@@ -291,7 +295,7 @@ function* eastGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof st
   for (const u of [-8, 0, 8]) k.b.box(m.concrete, EAST + u, g + 0.03, z0 + 0.8, 0.4, 0.02, 0.8, { color: 0xe0a82a, cast: false });
   // うす桃色のタイルの柱と、手すり
   for (const u of [-half - 0.2, 3.4, half + 0.2]) {
-    b.box(tile, EAST + u, g - 0.2, zf - 1.2, 1.5, top - g + 0.2, 1.5, { color: TILE, wallUv: 0.62 });
+    pillar(k, EAST + u, g - 0.2, zf - 1.2, 1.5, top - g + 0.2);
     colliders.push(box(EAST + u, zf - 1.2, 0.75, 0.75, 0, '駅の柱'));
   }
   for (const u of [-8, -1, 5, 11]) {
@@ -377,7 +381,7 @@ function* eastGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof st
   yield;
 }
 
-function westGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof stationSign>, tile: ReturnType<typeof pinkTile>, colliders: Collider[]) {
+function westGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof stationSign>, colliders: Collider[]) {
   const { b, m } = k;
   const half = 9.4;
   const [a, c] = [WEST - half, WEST + half];
@@ -386,7 +390,7 @@ function westGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof sta
   const zf = z0 + 3;
   const g = Math.max(k.h(WEST - 6, z0), k.h(WEST + 6, z0));
   const [floor, top] = [g + 0.45, Math.min(g + 4.6, deck - 2.4)];
-  hall(k, WEST, half, zf, 14, floor, top, tile);
+  hall(k, WEST, half, zf, 14, floor, top);
   for (let i = 0; i < 3; i++) {
     const y = floor - 0.15 * (i + 1);
     const z = zf - 0.34 * i;
@@ -400,7 +404,7 @@ function westGate(k: Kit, t: TileData, deck: number, name: ReturnType<typeof sta
   for (let u = a; u < c; u += 0.42) b.box(m.metal, u, top + 0.04, z0 - 0.03, 0.16, 1.47, 0.08, { color: 0xcfcec6, cast: false });
   sign(k, name, WEST - 1.5, top + 0.18, z0 - 0.32, 6.4, 1);
   for (const u of [-half, 0, half]) {
-    b.box(tile, WEST + u, g - 0.2, z0 + 1.2, 1.4, top - g + 0.2, 1.4, { color: TILE, wallUv: 0.62 });
+    pillar(k, WEST + u, g - 0.2, z0 + 1.2, 1.4, top - g + 0.2);
     colliders.push(box(WEST + u, z0 + 1.2, 0.7, 0.7, 0, '駅の柱'));
   }
   colliders.push(box(WEST, zf + 0.6, half, 1.4, 0, '駅の階段'));
