@@ -157,7 +157,15 @@ export class Session {
       this.world.dispose?.();
       this.scene.remove(this.world.root);
       this.world.root.traverse((o: Object3D) => (o as Mesh).geometry?.dispose());
+      this.world.root.clear();
       this.mats?.dispose();
+      this.mats = null;
+      this.renderer.renderLists.dispose();
+      // 片付けた分のメモリーが実際に空くのを待つ
+      if (HAND) for (let i = 0; i < 3; i++) {
+        this.renderer.clear();
+        await new Promise((r) => setTimeout(r, 120));
+      }
     }
     // 前の場所を片付けてから読み込み、2つぶんのメモリーを同時に使わないようにする
     if (place === 'ginza') ginza = await loadGinza(this.renderer, HAND || this.quality === 'low');

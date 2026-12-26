@@ -1,20 +1,99 @@
-import { BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, Sphere, Vector3, type Material, type Object3D } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Float32BufferAttribute, Group, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, Sphere, Vector3, type Material, type Object3D } from 'three';
 import { getQuality, orderOf } from './materials';
 import { slotOf } from './sign-sheet';
 
-interface Bucket {
-  mat: Material;
-  /** 材質の番号と、升目 */
-  id: number;
-  i: number;
-  j: number;
-  pos: number[];
-  nor: number[];
-  uv: number[];
-  col: number[];
-  idx: number[];
-  cast: boolean;
-  receive: boolean;
+type Nums = Float32Array | Uint32Array | Int16Array;
+
+/** 足りなくなったら広げる、数の並び。ふつうの配列より小さく、まとめて手放せる */
+class Row<T extends Nums> {
+  n = 0;
+  constructor(public a: T) {}
+  room(more: number) {
+    if (this.n + more <= this.a.length) return;
+    const to = new (this.a.constructor as new (n: number) => T)(Math.max(this.n + more, this.a.length * 2));
+    to.set(this.a.subarray(0, this.n) as never);
+    this.a = to;
+  }
+  add(o: Row<T>) {
+    this.room(o.n);
+    this.a.set(o.a.subarray(0, o.n) as never, this.n);
+    this.n += o.n;
+  }
+}
+
+/** 材質と升目ごとの、頂点のまとまり */
+class Bucket {
+  pos = new Row(new Float32Array(72));
+  /** 1.0 = 32767 */
+  nor = new Row(new Int16Array(72));
+  uv = new Row(new Float32Array(48));
+  col = new Row(new Float32Array(72));
+  idx = new Row(new Uint32Array(36));
+  constructor(public mat: Material, public id: number, readonly i: number, readonly j: number, readonly cast: boolean, readonly receive: boolean, private ox: number, private oz: number) {}
+
+  /** いまの頂点の数 */
+  get size() {
+    return this.pos.n / 3;
+  }
+  vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, r: number, g: number, b: number) {
+    const { pos, nor, uv, col } = this;
+    pos.room(3);
+    pos.a[pos.n++] = x - this.ox;
+    pos.a[pos.n++] = y;
+    pos.a[pos.n++] = z - this.oz;
+    nor.room(3);
+    nor.a[nor.n++] = Math.round(nx * 32767);
+    nor.a[nor.n++] = Math.round(ny * 32767);
+    nor.a[nor.n++] = Math.round(nz * 32767);
+    uv.room(2);
+    uv.a[uv.n++] = u;
+    uv.a[uv.n++] = v;
+    col.room(3);
+    col.a[col.n++] = r;
+    col.a[col.n++] = g;
+    col.a[col.n++] = b;
+  }
+  tri(a: number, b: number, c: number) {
+    const { idx } = this;
+    idx.room(3);
+    idx.a[idx.n++] = a;
+    idx.a[idx.n++] = b;
+    idx.a[idx.n++] = c;
+  }
+  join(o: Bucket) {
+    const base = this.size;
+    this.pos.add(o.pos);
+    this.nor.add(o.nor);
+    this.uv.add(o.uv);
+    this.col.add(o.col);
+    const at = this.idx.n;
+    this.idx.add(o.idx);
+    for (let i = at; i < this.idx.n; i++) this.idx.a[i] += base;
+  }
+}
+
+/** GPU へ送ったら、手元の控えを手放す形にする。描画の仕組みが作り直されたときは、場所ごと作り直す */
+export function lend<T extends BufferGeometry>(g: T): T {
+  const drop = function (this: { array: unknown }) { this.array = new Uint8Array(0); };
+  for (const a of [g.index, ...Object.values(g.attributes)]) {
+    if (!a) continue;
+    if (a instanceof InterleavedBufferAttribute) a.data.onUpload(drop as () => void);
+    else (a as BufferAttribute).onUpload(drop as () => void);
+  }
+  return g;
+}
+
+/** 色。明るさの段が見えない細かさのまま、小さい形にする。GPU が読みやすいよう、4つずつ並べる */
+function shades(col: Row<Float32Array>) {
+  const n = col.n / 3;
+  const a = new Uint16Array(n * 4);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) {
+    const v = col.a[i * 3 + k];
+    // 1 を超える明るい色は、小さい形では表せない
+    if (!(v >= 0 && v <= 1)) return new BufferAttribute(col.a.slice(0, col.n), 3);
+    a[i * 4 + k] = Math.round(v * 65535);
+  }
+  return new InterleavedBufferAttribute(new InterleavedBuffer(a, 4), 3, 0, true);
 }
 
 const c0 = new Color();
@@ -60,7 +139,7 @@ export class Builder {
     const id = this.idOf(mat);
     const key = `${id}|${i}|${j}|${cast ? 1 : 0}`;
     let b = this.buckets.get(key);
-    if (!b) this.buckets.set(key, (b = { mat, id, i, j, pos: [], nor: [], uv: [], col: [], idx: [], cast, receive }));
+    if (!b) this.buckets.set(key, (b = new Bucket(mat, id, i, j, cast, receive, ...this.origin)));
     return (this.last = b);
   }
 
@@ -74,7 +153,7 @@ export class Builder {
   poly(mat: Material, pts: P3[], o: { color?: number; uv?: (x: number, y: number, z: number) => [number, number]; uvs?: [number, number][]; cast?: boolean; receive?: boolean; normal?: P3 } = {}) {
     const [a, b2, c2] = pts;
     const b = this.bucket(mat, a[0], a[2], o.cast ?? false, o.receive ?? true);
-    const base = b.pos.length / 3;
+    const base = b.size;
     let nx: number, ny: number, nz: number;
     if (o.normal) [nx, ny, nz] = o.normal;
     else {
@@ -84,46 +163,40 @@ export class Builder {
       nx = p.x; ny = p.y; nz = p.z;
     }
     const col = linear(o.color ?? 0xffffff);
-    pts.forEach((v, i) => {
-      b.pos.push(v[0], v[1], v[2]);
-      b.nor.push(nx, ny, nz);
-      const t = o.uvs ? o.uvs[i] : o.uv ? o.uv(v[0], v[1], v[2]) : [v[0] / 3, v[2] / 3];
-      b.uv.push(t[0], t[1]);
-      b.col.push(col[0], col[1], col[2]);
-    });
-    for (let i = 1; i < pts.length - 1; i++) b.idx.push(base, base + i, base + i + 1);
+    for (let i = 0; i < pts.length; i++) {
+      const v = pts[i];
+      const t = o.uvs ? o.uvs[i] : o.uv?.(v[0], v[1], v[2]);
+      b.vert(v[0], v[1], v[2], nx, ny, nz, t ? t[0] : v[0] / 3, t ? t[1] : v[2] / 3, col[0], col[1], col[2]);
+    }
+    for (let i = 1; i < pts.length - 1; i++) b.tri(base, base + i, base + i + 1);
   }
 
   /** 頂点ごとに法線を指定した四角形（起伏のある地面用） */
   mesh(mat: Material, pts: P3[], nor: P3[], colors: P3[]) {
     const b = this.bucket(mat, pts[0][0], pts[0][2], false, true);
-    const base = b.pos.length / 3;
+    const base = b.size;
     for (let i = 0; i < 4; i++) {
-      b.pos.push(...pts[i]);
-      b.nor.push(...nor[i]);
-      b.uv.push(pts[i][0] / 3, pts[i][2] / 3);
-      b.col.push(...colors[i]);
+      b.vert(...pts[i], ...nor[i], pts[i][0] / 3, pts[i][2] / 3, ...colors[i]);
     }
-    b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    b.tri(base, base + 1, base + 2);
+    b.tri(base, base + 2, base + 3);
   }
 
   /** 頂点ごとに向きと色を持つ四角形（葉など） */
   card(mat: Material, pts: P3[], nor: P3[], colors: P3[], uvs: [number, number][], cast = false) {
     const b = this.bucket(mat, pts[0][0], pts[0][2], cast, true);
-    const base = b.pos.length / 3;
+    const base = b.size;
     for (let i = 0; i < 4; i++) {
-      b.pos.push(...pts[i]);
-      b.nor.push(...nor[i]);
-      b.uv.push(...uvs[i]);
-      b.col.push(...colors[i]);
+      b.vert(...pts[i], ...nor[i], ...uvs[i], ...colors[i]);
     }
-    b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    b.tri(base, base + 1, base + 2);
+    b.tri(base, base + 2, base + 3);
   }
 
   /** 先の細くなる枝や管。a と c を結ぶ */
   limb(mat: Material, a: P3, c: P3, r1: number, r2: number, color: number, seg = 6, uvLen = 1, cast = true) {
     const b = this.bucket(mat, a[0], a[2], cast, true);
-    const base = b.pos.length / 3;
+    const base = b.size;
     const col = linear(color);
     const y = new Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
     const len = y.length();
@@ -137,13 +210,12 @@ export class Builder {
       const nx = x.x * cs + z.x * sn;
       const ny = x.y * cs + z.y * sn;
       const nz = x.z * cs + z.z * sn;
-      b.pos.push(a[0] + nx * r1, a[1] + ny * r1, a[2] + nz * r1, c[0] + nx * r2, c[1] + ny * r2, c[2] + nz * r2);
-      b.nor.push(nx, ny, nz, nx, ny, nz);
-      b.uv.push((i / seg) * 2, 0, (i / seg) * 2, len * uvLen);
-      b.col.push(...col, ...col);
+      b.vert(a[0] + nx * r1, a[1] + ny * r1, a[2] + nz * r1, nx, ny, nz, (i / seg) * 2, 0, ...col);
+      b.vert(c[0] + nx * r2, c[1] + ny * r2, c[2] + nz * r2, nx, ny, nz, (i / seg) * 2, len * uvLen, ...col);
       if (i < seg) {
         const k = base + i * 2;
-        b.idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+        b.tri(k, k + 2, k + 1);
+        b.tri(k + 1, k + 2, k + 3);
       }
     }
   }
@@ -155,19 +227,16 @@ export class Builder {
     const uv = g.getAttribute('uv');
     const vc = g.getAttribute('color');
     const b = this.bucket(mat, m.elements[12], m.elements[14], cast, receive);
-    const base = b.pos.length / 3;
+    const base = b.size;
     const col = linear(color);
     for (let i = 0; i < pos.count; i++) {
       p.fromBufferAttribute(pos, i).applyMatrix4(m);
       q.fromBufferAttribute(nor, i).transformDirection(m);
-      b.pos.push(p.x, p.y, p.z);
-      b.nor.push(q.x, q.y, q.z);
-      b.uv.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
-      if (vc) b.col.push(vc.getX(i) * col[0], vc.getY(i) * col[1], vc.getZ(i) * col[2]);
-      else b.col.push(col[0], col[1], col[2]);
+      b.vert(p.x, p.y, p.z, q.x, q.y, q.z, uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0, vc ? vc.getX(i) * col[0] : col[0], vc ? vc.getY(i) * col[1] : col[1], vc ? vc.getZ(i) * col[2] : col[2]);
     }
-    if (g.index) for (let i = 0; i < g.index.count; i++) b.idx.push(base + g.index.getX(i));
-    else for (let i = 0; i < pos.count; i++) b.idx.push(base + i);
+    const ix = g.index;
+    const n = ix ? ix.count : pos.count;
+    for (let i = 0; i < n; i += 3) b.tri(base + (ix ? ix.getX(i) : i), base + (ix ? ix.getX(i + 1) : i + 1), base + (ix ? ix.getX(i + 2) : i + 2));
   }
 
   /** 直方体。(x, z) は中心、y は底面。uvScale を渡すと壁の模様を実寸で繰り返す */
@@ -197,19 +266,18 @@ export class Builder {
   /** 柱。(x, y, z) は底面の中心 */
   pole(mat: Material, x: number, y: number, z: number, r: number, h: number, color: number, r2 = r, seg = 7) {
     const b = this.bucket(mat, x, z, true, true);
-    const base = b.pos.length / 3;
+    const base = b.size;
     const col = linear(color);
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
       const c = Math.cos(a);
       const s = Math.sin(a);
-      b.pos.push(x + c * r, y, z + s * r, x + c * r2, y + h, z + s * r2);
-      b.nor.push(c, 0, s, c, 0, s);
-      b.uv.push(i / seg, 0, i / seg, 1);
-      b.col.push(...col, ...col);
+      b.vert(x + c * r, y, z + s * r, c, 0, s, i / seg, 0, ...col);
+      b.vert(x + c * r2, y + h, z + s * r2, c, 0, s, i / seg, 1, ...col);
       if (i < seg) {
         const k = base + i * 2;
-        b.idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        b.tri(k, k + 1, k + 2);
+        b.tri(k + 1, k + 3, k + 2);
       }
     }
   }
@@ -237,26 +305,15 @@ export class Builder {
 
   /** 1つの材質ぶんの形だけを取り出す（車の部品用） */
   take(mat: Material): BufferGeometry {
+    const all = new Bucket(mat, 0, 0, 0, false, false, 0, 0);
+    for (const b of this.buckets.values()) if (b.mat === mat) all.join(b);
+    const { pos, nor, uv, col, idx } = all;
     const g = new BufferGeometry();
-    const all = [...this.buckets.values()].filter((b) => b.mat === mat);
-    const pos: number[] = [];
-    const nor: number[] = [];
-    const uv: number[] = [];
-    const col: number[] = [];
-    const idx: number[] = [];
-    for (const b of all) {
-      const base = pos.length / 3;
-      for (const v of b.pos) pos.push(v);
-      for (const v of b.nor) nor.push(v);
-      for (const v of b.uv) uv.push(v);
-      for (const v of b.col) col.push(v);
-      for (const v of b.idx) idx.push(v + base);
-    }
-    g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-    g.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3));
-    g.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
-    g.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
-    g.setIndex(idx);
+    g.setAttribute('position', new BufferAttribute(pos.a.slice(0, pos.n), 3));
+    g.setAttribute('normal', new Float32BufferAttribute(Float32Array.from(nor.a.subarray(0, nor.n), (v) => v / 32767), 3));
+    g.setAttribute('uv', new BufferAttribute(uv.a.slice(0, uv.n), 2));
+    g.setAttribute('color', new BufferAttribute(col.a.slice(0, col.n), 3));
+    g.setIndex([...idx.a.subarray(0, idx.n)]);
     return g;
   }
 
@@ -266,29 +323,28 @@ export class Builder {
     const open = new Map<string, Bucket>();
     const flat = getQuality() === 'low';
     for (const b of this.buckets.values()) {
-      if (!b.idx.length) continue;
+      if (!b.idx.n) continue;
       const slot = slotOf(b.mat);
       if (slot) {
         // 看板は、大きな絵にまとめた材質に替える
-        for (let i = 0; i < b.uv.length; i += 2) {
-          b.uv[i] = slot.u + b.uv[i] * slot.w;
-          b.uv[i + 1] = slot.v + b.uv[i + 1] * slot.h;
+        const { a, n } = b.uv;
+        for (let i = 0; i < n; i += 2) {
+          a[i] = slot.u + a[i] * slot.w;
+          a[i + 1] = slot.v + a[i + 1] * slot.h;
         }
         b.mat = slot.mat;
         b.id = this.idOf(slot.mat);
       }
-      const small = b.idx.length < this.small;
+      const small = b.idx.n < this.small;
       const k = `${b.id}|${small ? '' : `${b.i}|${b.j}`}|${flat || b.cast ? 1 : 0}`;
       const to = open.get(k);
-      if (!to || to.idx.length > 60000) {
+      if (!to || to.idx.n > 60000) {
         open.set(k, b);
         out.push(b);
         continue;
       }
       yield;
-      const base = to.pos.length / 3;
-      for (const f of ['pos', 'nor', 'uv', 'col'] as const) for (const v of b[f]) to[f].push(v);
-      for (const v of b.idx) to.idx.push(v + base);
+      to.join(b);
     }
     return out;
   }
@@ -300,20 +356,30 @@ export class Builder {
   /** 1つずつ作る。長い道では、少しずつ何コマかに分けて進める */
   *steps(root: Group) {
     const [ox, oz] = this.origin;
-    for (const b of yield* this.pack()) {
-      if (ox || oz) for (let i = 0; i < b.pos.length; i += 3) {
-        b.pos[i] -= ox;
-        b.pos[i + 2] -= oz;
-      }
+    const list = yield* this.pack();
+    this.buckets.clear();
+    this.last = null;
+    // できた分から手放して、材料と完成品を同時に持たないようにする
+    list.reverse();
+    for (let b = list.pop(); b; b = list.pop()) {
+      const { vertexColors, userData } = b.mat as Material & { vertexColors?: boolean };
+      const { pos, nor, uv, col, idx, size } = b;
       const g = new BufferGeometry();
-      g.setAttribute('position', new BufferAttribute(new Float32Array(b.pos), 3));
-      g.setAttribute('normal', new BufferAttribute(new Float32Array(b.nor), 3));
-      g.setAttribute('uv', new BufferAttribute(new Float32Array(b.uv), 2));
-      if ((b.mat as { vertexColors?: boolean }).vertexColors) g.setAttribute('color', new BufferAttribute(new Float32Array(b.col), 3));
-      g.setIndex(b.idx);
+      g.setAttribute('position', new BufferAttribute(pos.a.slice(0, pos.n), 3));
+      const N = new Int16Array(size * 4);
+      for (let i = 0; i < size; i++) {
+        N[i * 4] = nor.a[i * 3];
+        N[i * 4 + 1] = nor.a[i * 3 + 1];
+        N[i * 4 + 2] = nor.a[i * 3 + 2];
+      }
+      g.setAttribute('normal', new BufferAttribute(N, 4, true));
+      if (!userData.flat) g.setAttribute('uv', new BufferAttribute(uv.a.slice(0, uv.n), 2));
+      if (vertexColors) g.setAttribute('color', userData.exact ? new BufferAttribute(col.a.slice(0, col.n), 3) : shades(col));
+      const I = idx.a.subarray(0, idx.n);
+      g.setIndex(new BufferAttribute(size > 65535 ? I.slice() : Uint16Array.from(I), 1));
       g.computeBoundingSphere();
       g.boundingSphere ??= new Sphere();
-      const m = new Mesh(g, b.mat);
+      const m = new Mesh(lend(g), b.mat);
       m.renderOrder = orderOf(b.mat);
       m.castShadow = b.cast;
       m.receiveShadow = b.receive;
@@ -324,7 +390,5 @@ export class Builder {
       yield;
     }
     root.add(this.extras);
-    this.buckets.clear();
-    this.last = null;
   }
 }

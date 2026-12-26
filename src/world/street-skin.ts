@@ -143,6 +143,8 @@ function windows(m: Materials, uniforms: Record<string, { value: unknown }>) {
     rough: 'roughnessFactor = mix(0.55, 0.06, glassy);',
   }));
   glaze(w, 'totalEmissiveRadiance = inside * dusk * 0.9;');
+  // 色の代わりに、窓の大きさと種類の番号を持つ
+  w.userData.exact = true;
   return w;
 }
 
@@ -222,6 +224,8 @@ function shops(m: Materials, uniforms: Record<string, { value: unknown }>, rooms
     rough: 'roughnessFactor = mix(0.45, 0.05, glassy);',
   }));
   glaze(w, 'totalEmissiveRadiance = inside;');
+  // 色の代わりに、窓の大きさと種類の番号を持つ
+  w.userData.exact = true;
   return w;
 }
 

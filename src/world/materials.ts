@@ -53,6 +53,11 @@ export const HAND = typeof matchMedia === 'function' && matchMedia('(pointer: co
 /** タブレットより小さい画面。細かい絵を使っても、違いが見えない */
 export const PHONE = HAND && Math.min(screen.width, screen.height) < 600;
 
+/** 前に開いたときページが落ちた端末で、画質を変えずに、さらにメモリーを減らす */
+export const memory = { lean: false };
+/** 絵の細かさ。スマホの画面では見分けがつかないところまで小さくする */
+export const artScale = () => (!HAND ? 1 : memory.lean ? 0.5 : 0.7);
+
 export interface MatOptions {
   color?: number;
   map?: Texture | null;
@@ -350,6 +355,8 @@ export class Materials {
     this.glass = this.own(mat({ color: 0x4d6068, rough: 0.06, metal: 0.75 }));
     this.glow = this.own(new MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
     for (const m of [this.asphalt, this.grass, this.terrain, this.walk, this.concrete]) m.userData.order = FLOOR;
+    // 模様を位置から決める材質。形に uv を持たせなくてよい
+    for (const m of [this.solid, this.concrete, this.gutter, this.paint, this.metal, this.foliage, this.forest, this.glass, this.glow]) m.userData.flat = true;
   }
 
   own<T extends Material>(m: T): T {
@@ -378,7 +385,7 @@ export class Materials {
     if (m) return m;
     const tex = (pass: 'color' | 'surface' | 'light') => {
       // 大きな絵は、画面の小さい端末では半分の細かさで描く
-      const k = HAND && (w > 1024 || (w === 1024 && pass !== 'color')) ? 0.5 : 1;
+      const k = HAND && (w > 1024 || (w === 1024 && (memory.lean || pass !== 'color'))) ? 0.5 : 1;
       const t = canvasTexture(w * k, h * k, (g) => {
         g.scale(k, k);
         if (pass !== 'color') {
@@ -401,6 +408,7 @@ export class Materials {
    * 属性 at は壁に沿った長さと高さ [m]、trim は仕上げの種類・階の高さ・上端までの距離、skin は壁の色、photo は写真の位置と番号
    */
   cityWall(pages: Texture[]) {
+    for (const t of pages) this.keep(t);
     const grain = this.wall.map;
     const m = this.own(shade(mat({ rough: 0.85, env: 1, emissive: 0xffffff }), 'citywall', {
       uniforms: { grain: { value: grain }, dusk: this.dusk, ...Object.fromEntries(pages.map((t, i) => [`page${i}`, { value: t }])) },
@@ -615,7 +623,7 @@ export class Materials {
 
   /** 走りながら街を足していく場所。看板の絵を先にまとめておけないので、1枚ずつの材質にする */
   streamed = false;
-  private sheet = new SignSheet((c) => this.board(drawn(c)));
+  private sheet = new SignSheet((c) => this.board(drawn(c)), artScale());
 
   /** 文字の書いてある板の材質 */
   board(map: CanvasTexture) {

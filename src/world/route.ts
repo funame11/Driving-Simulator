@@ -3,7 +3,7 @@ import { ColliderGrid, ROAD, type Collider } from '../physics/ground';
 import { LaneNet } from '../traffic/lanes';
 import { SignalSystem } from '../traffic/signals';
 import { still, type P3 } from './builder';
-import { getQuality, mat, type Materials } from './materials';
+import { getQuality, HAND, mat, type Materials } from './materials';
 import { along, loadTile, parseIndex, parseRoofs, type Roofs, type RouteEdge, type RouteSource, type TileData } from './route-data';
 import { Field, type Parked, type Tree } from './route-field';
 import { routeMap } from './route-map';
@@ -71,7 +71,9 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const size = ix.tile;
   const low = getQuality() === 'low';
   /** 作っておく範囲と、出発や再開を待つ範囲 [m] */
-  const REACH = low ? 360 : getQuality() === 'mid' ? 520 : 600;
+  const REACH = low ? 360 : HAND ? 440 : getQuality() === 'mid' ? 520 : 600;
+  /** 離れた区画を捨てるまでの余り */
+  const SLACK = HAND ? 60 : 110;
   const FIRST = low ? 160 : 260;
   const exists = new Set(ix.tiles.map(([i, j]) => key(i, j)));
   const shot = new Set((ix.walls ?? []).map(([i, j]) => key(i, j)));
@@ -151,7 +153,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     has: (i, j) => exists.has(key(i, j)),
   };
   const { poles, cells: posts } = routeSignals(plan, signals, root, ix.signals);
-  const FAR = low ? 400 : 620;
+  const FAR = low ? 400 : HAND ? 500 : 620;
   /** 信号機を選び直した所 */
   const postsAt = { x: Infinity, z: 0 };
   const showSignals = (x: number, z: number) => {
@@ -212,7 +214,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
   const pull = async (s: Slot) => {
     busy++;
     try {
-      const t = await loadTile(src, s.i, s.j, size, shot.has(key(s.i, s.j)), low);
+      const t = await loadTile(src, s.i, s.j, size, shot.has(key(s.i, s.j)), low || HAND);
       if (s.gone) {
         t.photo?.dispose();
         t.walls?.photo.dispose();
@@ -243,7 +245,7 @@ export async function buildRoute(m: Materials, src: RouteSource): Promise<World>
     if (Math.hypot(x - wantAt.x, z - wantAt.z) > 6) {
       [wantAt.x, wantAt.z] = [x, z];
       want = around(x, z, REACH).map(([i, j]) => ({ i, j, k: key(i, j), d: gap({ i, j }, x, z) })).sort((a, b) => a.d - b.d);
-      for (const s of [...slots.values()]) if (gap(s, x, z) > REACH + 110) drop(s);
+      for (const s of [...slots.values()]) if (gap(s, x, z) > REACH + SLACK) drop(s);
     }
     for (const t of want) {
       if (busy >= 4) break;
