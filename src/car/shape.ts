@@ -5,7 +5,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { CarSpec } from '../physics/specs';
-import { canvasTexture, getQuality, mat } from '../world/materials';
+import { canvasTexture, getQuality, HAND, mat } from '../world/materials';
 import { ATLAS, paintSkin, SWATCH, type Swatch } from './skin';
 
 type Lit = MeshStandardMaterial | MeshLambertMaterial;
@@ -737,6 +737,25 @@ export function wheelShape(spec: CarSpec): BufferGeometry {
 }
 
 const skinKey = (spec: CarSpec, detail: number) => `skin:${spec.id}:${detail}:${getQuality() === 'low'}`;
+type Skin = ReturnType<typeof paintSkin>;
+/** スマホでは、GPU へ送ったら描いた紙を手放し、GPU からも消えたら、次に使うときに描き直す */
+function lendSkin(key: string, s: Skin): Skin {
+  if (HAND) for (const t of [s.map, s.surface]) {
+    if (!t) continue;
+    t.onUpdate = () => { const c = t.image as HTMLCanvasElement; c.width = c.height = 0; };
+    t.addEventListener('dispose', () => cache.delete(key));
+  }
+  return s;
+}
+/** 描画の仕組みが作り直されて、GPU に置いた絵が消えたとき */
+export function forgetSkins() {
+  for (const [key, s] of [...cache]) {
+    if (!key.startsWith('skin:')) continue;
+    (s as Skin).map.dispose();
+    (s as Skin).surface?.dispose();
+    cache.delete(key);
+  }
+}
 /** 大きな絵は、その車を使い終わったら捨てる */
 export function dropSkin(spec: CarSpec, detail: number) {
   for (const low of [true, false]) {
@@ -757,10 +776,13 @@ export function contactShadow() {
   }));
 }
 
+/** 車の絵の細かさ */
+export type Detail = 0.5 | 1 | 2;
+
 /** 車の絵を貼る材質。色は color か、車ごとの色（instanceColor）で決まる */
-export function carMaterial(spec: CarSpec, color: number, detail: 1 | 2 = 1): Lit {
+export function carMaterial(spec: CarSpec, color: number, detail: Detail = HAND ? 0.5 : 1): Lit {
   const f = new BodyFrame(spec);
-  const { map, surface } = once(skinKey(spec, detail), () => paintSkin(f, 1024 * detail, getQuality() !== 'low'));
+  const { map, surface } = once(skinKey(spec, detail), () => lendSkin(skinKey(spec, detail), paintSkin(f, 1024 * detail, getQuality() !== 'low')));
   for (const t of [map, surface]) if (t) t.wrapS = t.wrapT = ClampToEdgeWrapping;
   const m = mat({ color, map, surface, rough: 1, metal: 1, env: 1.15 });
   const axle = (s: number) => ATLAS.uv(0, 0, spec.tireRadius, s);

@@ -28,12 +28,14 @@ export const slotOf = (m: Material) => slots.get(m)?.();
 export class SignSheet {
   private waiting: Item[] = [];
 
-  /** page は、描き終えた大きな絵から材質を作る */
-  constructor(private page: (c: HTMLCanvasElement) => Material) {}
+  /** page は、描き終えた大きな絵から材質を作る。k は絵の細かさ */
+  constructor(private page: (c: HTMLCanvasElement) => Material, private k = 1) {}
 
   /** 看板を1枚足す。返す材質は目印で、形をまとめるとき（Builder）に大きな絵の材質へ替わる */
   add(w: number, h: number, draw: Item['draw']): Material {
-    const it: Item = { w, h, draw, slot: null };
+    const { k } = this;
+    const [W, H] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+    const it: Item = { w: W, h: H, draw: k === 1 ? draw : (g) => { g.scale(W / w, H / h); draw(g, w, h); }, slot: null };
     this.waiting.push(it);
     const m = new Material();
     slots.set(m, () => {

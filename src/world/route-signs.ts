@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from
 import type { P3 } from './builder';
 import type { Face } from './buildings';
 import { FONT, type Kit } from './kit';
-import { canvasTexture, getQuality, type Materials } from './materials';
+import { artScale, canvasTexture, getQuality, type Materials } from './materials';
 import { gunzip } from './ginza-data';
 
 /** 場所が分かる手がかり。tools/route/signs.py で作る */
@@ -35,7 +35,7 @@ export class TileSigns {
   private items = new Map<string, Item>();
   private quads: { item: Item; pts: P3[] }[] = [];
   /** 1 m あたりの細かさ */
-  private fine = getQuality() === 'low' ? 0.5 : 1;
+  private fine = Math.min(artScale(), getQuality() === 'low' ? 0.5 : 1);
 
   /** 板を1枚置く。c は下の辺の中央、r は板の右向きの長さ1の向き。px は高さの細かさ */
   add(key: string, c: P3, r: [number, number], w: number, h: number, px: number, draw: Draw) {

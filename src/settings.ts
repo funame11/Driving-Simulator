@@ -1,5 +1,5 @@
 import { PLACES } from './lessons';
-import { HAND, type Quality } from './world/materials';
+import { HAND, memory, type Quality } from './world/materials';
 
 export interface Settings {
   car: string;
@@ -57,13 +57,14 @@ export function loadSettings(): Settings {
   }
 }
 
-const TRIAL = 'driving-simulator:ginza';
+const TRIAL = 'driving-simulator:trial';
+const LEAN = 'driving-simulator:lean';
 
 /** 実在の街。メモリーを多く使う */
 export const heavy = (place: string) => place === 'ginza' || place === 'route';
 
 /** メモリーが足りずに、ページごと落ちるかもしれないとき */
-export const risky = (s: Settings) => heavy(s.place) || (HAND && s.quality === 'high');
+export const risky = (s: Settings) => heavy(s.place) || (HAND && s.quality !== 'low');
 
 /** 落ちるかもしれない設定で開いている間は 'try'、ふつうに閉じたら 'ok' と書いておき、落ちたかどうかを次に開いたときに見分ける */
 export function markTrial(v: 'try' | 'ok') {
@@ -74,28 +75,37 @@ export function markTrial(v: 'try' | 'ok') {
   }
 }
 
-/** 前回落ちていたら、画質を1つ下げ、実在の街なら別の場所から始める。くり返し落ちて開けなくなるのを防ぐ。戻り値は画面に出すお知らせ */
+const LABEL: Record<Settings['quality'], string> = { auto: '自動', low: '軽い', mid: '標準', high: 'きれい' };
+
+/**
+ * 前回落ちていたら、次は落ちにくい設定で始める。くり返し落ちて開けなくなるのを防ぐ。戻り値は画面に出すお知らせ。
+ * スマホでは、まず選んだ画質のままメモリーを節約し、それでも落ちたときだけ画質を1つ下げる。実在の街なら別の場所から始める
+ */
 export function escapeCrash(s: Settings): string | null {
-  if (!risky(s)) return null;
-  let was: string | null = null;
+  let crashed = false;
   try {
-    was = localStorage.getItem(TRIAL);
+    memory.lean = HAND && localStorage.getItem(LEAN) === '1';
+    crashed = localStorage.getItem(TRIAL) === 'try';
+    localStorage.removeItem(TRIAL);
+    if (!crashed || !risky(s)) return null;
+    if (HAND && !memory.lean) localStorage.setItem(LEAN, '1');
   } catch {
     return null;
   }
-  if (was === 'ok' || (!was && s.place !== 'ginza')) return null;
-  const crashed = was === 'try';
-  const [level, label] = HAND && s.quality === 'high' ? (['mid', '標準'] as const) : (['low', '軽い'] as const);
-  if (crashed) s.quality = level;
-  if (!heavy(s.place)) {
-    saveSettings(s);
-    return `前回、ページが止まったようです。画質を「${label}」にして始めます。`;
+  let what = `画質は「${LABEL[s.quality]}」のまま、使うメモリーを減らして`;
+  if (HAND && !memory.lean) memory.lean = true;
+  else {
+    s.quality = HAND && s.quality === 'high' ? 'mid' : 'low';
+    what = `画質を「${LABEL[s.quality]}」にして`;
   }
   const name = s.place === 'ginza' ? '銀座' : '関東の街';
-  s.place = DEFAULTS.place;
-  s.spawn = 0;
+  const moved = heavy(s.place);
+  if (moved) {
+    s.place = DEFAULTS.place;
+    s.spawn = 0;
+  }
   saveSettings(s);
-  return crashed ? `前回、${name}を開いている間にページが止まったようです。画質を「${label}」にして、教習所から始めます。` : '銀座を軽くしました。念のため、教習所から始めます。';
+  return moved ? `前回、${name}を開いている間にページが止まったようです。${what}、教習所から始めます。` : `前回、ページが止まったようです。${what}始めます。`;
 }
 
 export function saveSettings(s: Settings) {

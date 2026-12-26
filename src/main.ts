@@ -1,6 +1,7 @@
 import './style.css';
 import { loadAssets } from './assets';
 import { Sound } from './audio';
+import { forgetSkins } from './car/shape';
 import { Controls, type Action } from './input/controls';
 import { blockZoom } from './input/zoom';
 import type { Gear } from './physics/powertrain';
@@ -489,7 +490,7 @@ function begin() {
   });
   addEventListener('pagehide', () => { if (risky(s)) markTrial('ok'); });
   // 写真は GPU へ送ったあと手放しているので、描画の仕組みが作り直されたら場所ごと読み直す
-  canvas.addEventListener('webglcontextrestored', () => void busy(() => world(true)));
+  canvas.addEventListener('webglcontextrestored', () => void busy(() => { forgetSkins(); return world(true); }));
 
   session.onImpact = (label, speed) => {
     sound.bump(speed);
