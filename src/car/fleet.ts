@@ -1,7 +1,7 @@
 import { Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshBasicMaterial, PlaneGeometry, type Material } from 'three';
 import type { CarSpec } from '../physics/specs';
 import { still } from '../world/builder';
-import { getQuality } from '../world/materials';
+import { getQuality, HAND } from '../world/materials';
 import { carMaterial, carModel, contactShadow } from './shape';
 
 /** これより遠い車の影は、影の地図に入らない [m]（日が低いときの、影の伸びる向きまで見込む） */
@@ -57,7 +57,7 @@ export class Fleet {
       this.rest.push([(this.spare.pop() ?? new Matrix4()).copy(M), color]);
       return;
     }
-    const o = dist2 < (getQuality() === 'high' ? 32 : getQuality() === 'mid' ? 22 : 12) ** 2 ? this.near : this.far;
+    const o = dist2 < (getQuality() === 'high' ? (HAND ? 25 : 32) : getQuality() === 'mid' ? 22 : 12) ** 2 ? this.near : this.far;
     this.put(o, M, color);
   }
   private put(o: InstancedMesh, M: Matrix4, color: number) {

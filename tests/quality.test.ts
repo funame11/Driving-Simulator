@@ -100,8 +100,47 @@ test('スマホで選んだ画質は、重くても変えずに、解像度だ�
   expect(a.seen).not.toContain('level');
   expect(q.level).toBe('high');
   expect(q.ratio).toBeGreaterThanOrEqual(1.25);
-  expect(q.eased).toBe(true);
   // 軽くなれば、元の細かさに戻る
   run(q, 200, fill(2));
   expect(q.ratio).toBe(2);
+});
+
+/** 描くと決めたコマの間隔を並べる。cost はその端末で1コマにかかる時間 [ms] */
+function drive(q: AutoQuality, s: number, cost: (q: AutoQuality) => number) {
+  const beat = 1000 / 60;
+  const gaps: number[] = [];
+  let free = 0;
+  let last = 0;
+  for (let t = beat; t < s * 1000; t += beat) {
+    if (t < free - 1e-6 || q.hold(t - last)) continue;
+    const dt = t - last;
+    last = t;
+    free = t + cost(q);
+    gaps.push(Math.round(dt / beat));
+    if (q.sample(dt / 1000) === 'probe') q.setBeat(beat);
+  }
+  return gaps;
+}
+
+test('スマホで60コマに届かないときは、同じ間隔の30コマにそろえる', () => {
+  const q = new AutoQuality('high', 'ratio');
+  let n = 0;
+  // 16 ms と 33 ms の間を行き来する重さ
+  const heavy = (q: AutoQuality) => (n++ % 2 ? 12 : 21) + (q.pace === 1 ? 0 : 1);
+  drive(q, 12, heavy);
+  expect(q.pace).toBe(2);
+  const gaps = drive(q, 40, heavy);
+  expect(gaps.filter((g) => g !== 2).length / gaps.length).toBeLessThan(0.02);
+  // 空いた時間で、画面を細かくする
+  expect(q.ratio).toBe(2);
+  // 軽くなれば、60コマに戻る
+  drive(q, 200, () => 5);
+  expect(q.pace).toBe(1);
+  expect(q.ratio).toBe(2);
+});
+
+test('60コマを保てるスマホでは、間引かない', () => {
+  const q = new AutoQuality('high', 'ratio');
+  drive(q, 120, fill(5));
+  expect(q.pace).toBe(1);
 });

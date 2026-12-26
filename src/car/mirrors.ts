@@ -2,7 +2,7 @@ import {
   BufferAttribute, BufferGeometry, DoubleSide, Group, HalfFloatType, Mesh, MeshBasicMaterial, PerspectiveCamera, RepeatWrapping, WebGLRenderTarget, type Object3D, type Scene, type WebGLRenderer,
 } from 'three';
 import type { Vehicle } from '../physics/vehicle';
-import type { Quality } from '../world/materials';
+import { HAND, type Quality } from '../world/materials';
 import { LAYER } from './layers';
 import type { PlayerCar } from './player';
 
@@ -22,12 +22,12 @@ export class Mirrors {
 
   constructor(car: PlayerCar, quality: Quality, far: number) {
     const k = quality === 'high' ? 2 : quality === 'mid' ? 1.4 : 1;
-    this.perFrame = quality === 'high' ? 2 : 1;
+    this.perFrame = quality === 'low' ? 1 : 2;
     const truck = car.vehicle.spec.body.style === 'truck';
-    const rt = (w: number, h: number) => new WebGLRenderTarget(Math.round(w * k), Math.round(h * k), { type: HalfFloatType, samples: quality === 'high' ? 4 : quality === 'mid' ? 2 : 0 });
+    const rt = (w: number, h: number) => new WebGLRenderTarget(Math.round(w * k), Math.round(h * k), { type: HalfFloatType, samples: quality === 'low' ? 0 : quality === 'mid' || HAND ? 2 : 4 });
     this.target = { left: rt(...((truck ? [130, 256] : [256, 172]) as [number, number])), right: rt(...((truck ? [130, 256] : [256, 172]) as [number, number])), room: rt(384, 100), back: rt(320, 187) };
     this.full = Object.fromEntries(Object.entries(this.target).map(([k, t]) => [k, [t.width, t.height]])) as Record<ViewKey, [number, number]>;
-    const reach = Math.min(far, quality === 'low' ? 170 : 320);
+    const reach = Math.min(far, quality === 'low' ? 170 : HAND ? 240 : 320);
     const make = (key: ViewKey, fov: number, near: number) => {
       const t = this.target[key];
       const c = new PerspectiveCamera(fov, t.width / t.height, near, reach);

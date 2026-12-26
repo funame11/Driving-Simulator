@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, Color, Float32BufferAttribute, Group, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, Sphere, Vector3, type Material, type Object3D } from 'three';
-import { getQuality, orderOf } from './materials';
+import { getQuality, HAND, orderOf } from './materials';
 import { slotOf } from './sign-sheet';
 
 type Nums = Float32Array | Uint32Array | Int16Array;
@@ -129,7 +129,10 @@ export class Builder {
   readonly extras = still(new Group());
 
   /** origin を渡すと、そこを原点とした小さな座標で持つ（遠い場所でも形が崩れない）。small は、升目をまたいでまとめる大きさ（頂点の番号の数） */
-  constructor(private cell = 160, private origin: [number, number] = [0, 0], private small = 600) {}
+  constructor(private cell = 160, private origin: [number, number] = [0, 0], private small = HAND ? 2400 : 600) {
+    // スマホは、三角形の数よりも、描く回数のほうが重い
+    if (HAND && cell >= 150 && cell < 1000) this.cell = cell * 1.5;
+  }
 
   private bucket(mat: Material, x: number, z: number, cast: boolean, receive: boolean): Bucket {
     const i = Math.floor(x / this.cell);

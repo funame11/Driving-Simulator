@@ -25,6 +25,8 @@ const lower = (q: Quality): Quality => (q === 'high' ? 'mid' : 'low');
 const GOAL = 1000 / 60;
 /** 何コマかをまとめて測る時間 [s] */
 const SPAN = 0.6;
+/** 間隔をそろえて描いたあと、60コマに戻せるかを試すまでの時間 [s] */
+const AGAIN = 60;
 
 interface Rung {
   ratio: number;
@@ -59,6 +61,15 @@ export class AutoQuality {
   private probed = false;
   /** 解像度を下げきっても、30コマを割っている回数 */
   private awful = 0;
+  /** 画面が何回書きかわるごとに描くか。60コマに届かないときは、遅れが混ざらないように、1回おきにそろえる */
+  pace: 1 | 2 = 1;
+  /** そろえて描いている時間と、60コマを試すまでに待つ時間 [s] */
+  private slow = 0;
+  /** そろえても重いので、ミラーは1枚ずつにする */
+  private strain = false;
+  private again = AGAIN;
+  /** 60コマを試しているときの、戻る段と、残りの時間 [s] */
+  private test: { at: number; left: number } | null = null;
 
   constructor(public level: Quality, private tune: Tune) {
     this.climb(Infinity);
@@ -68,8 +79,10 @@ export class AutoQuality {
   private climb(limit: number) {
     const { max } = this;
     const min = (this.tune === 'ratio' ? KEPT : MIN)[this.level];
-    this.rungs = [{ ratio: max, eased: false }];
-    if (this.level === 'high') this.rungs.push({ ratio: max, eased: true });
+    // スマホで選んだ画質では、ミラーは初めから1枚ずつにして、なめらかさを優先する
+    const light = this.level !== 'high' || this.tune === 'ratio';
+    this.rungs = [{ ratio: max, eased: light }];
+    if (!light) this.rungs.push({ ratio: max, eased: true });
     for (let r = max * 0.87; r > min; r *= 0.87) this.rungs.push({ ratio: r, eased: true });
     if (max > min) this.rungs.push({ ratio: min, eased: true });
     const i = this.rungs.findIndex((r) => r.ratio <= limit);
@@ -88,7 +101,17 @@ export class AutoQuality {
 
   /** ミラーを1コマに1枚ずつにして、軽くする */
   get eased() {
-    return this.rungs[this.at].eased;
+    return this.pace === 1 ? this.rungs[this.at].eased : this.strain;
+  }
+
+  /** 1コマにかけてよい時間 [ms] */
+  private get budget() {
+    return this.goal * this.pace;
+  }
+
+  /** このコマは描かずに、次の書きかえを待つか。since は前に描いてからの時間 [ms] */
+  hold(since: number) {
+    return this.pace > 1 && since < this.goal * (this.pace - 0.4);
   }
 
   /** 場所を読み込んだ直後など、測っても意味がないとき */
@@ -101,7 +124,10 @@ export class AutoQuality {
   setBeat(ms: number) {
     const goal = Math.min(50, Math.max(GOAL, ms));
     // 画面のほうが遅いのなら、下げた解像度を元に戻す
-    if (goal > GOAL * 1.2) this.climb(Infinity);
+    if (goal > GOAL * 1.2) {
+      this.pace = 1;
+      this.climb(Infinity);
+    }
     this.goal = goal;
     this.pause(0.5);
   }
@@ -128,13 +154,35 @@ export class AutoQuality {
     // 休んでいる間も、前よりはっきり重くなったら、すぐに測り直す
     if ((this.rest -= span) > 0 && ms < this.idle * 1.2) return null;
     this.rest = 0;
-    return ms > this.goal * 1.08 ? this.down(ms) : this.up(span, running);
+    if (this.pace > 1 && running && (this.slow += span) > this.again) {
+      // 端末が冷えたり、軽い所に来たりしていれば、60コマに戻す
+      this.test = { at: this.at, left: 5 };
+      this.pace = 1;
+      this.at = this.rungs.length - 1;
+      this.bad = this.calm = 0;
+      this.pause(0.25);
+      return 'ratio';
+    }
+    if (this.test && (this.test.left -= span) <= 0) {
+      this.test = null;
+      this.again = AGAIN;
+    }
+    return ms > this.budget * 1.08 ? this.down(ms) : this.up(span, running);
   }
 
   private down(ms: number) {
     this.calm = 0;
-    const over = ms / this.goal;
+    const over = ms / this.budget;
     if (++this.bad < 2 && over < 1.3) return null;
+    if (this.test) {
+      this.again = Math.min(480, this.again * 2);
+      return this.steady(this.test.at);
+    }
+    if (this.pace > 1 && !this.strain) {
+      this.strain = true;
+      this.pause(0.25);
+      return 'ratio';
+    }
     if (this.tried < 5) {
       // 戻したばかりの段が重かった。元の段に下げ、次に試すまでを長くする
       this.wait = Math.min(240, this.wait * 3);
@@ -163,6 +211,12 @@ export class AutoQuality {
       this.climb(1);
       return 'level';
     }
+    if (this.tune === 'ratio' && this.pace === 1 && over > 1.2 && this.goal < 20) {
+      // 60コマと30コマの間を行き来すると、がくがくして見える。30コマにそろえ、空いた時間を細かさに回す
+      const { ratio } = this;
+      const room = futile ? Infinity : ratio * Math.sqrt((this.goal * 1.8) / ms);
+      return this.steady(futile ? this.from.at : this.rungs.findIndex((r) => r.ratio <= Math.max(room, ratio)));
+    }
     // 解像度を下げても速くならないなら、ぼやけるだけなので元に戻す
     const back = futile && this.from.at !== this.at;
     if (back) this.at = this.from.at;
@@ -171,6 +225,18 @@ export class AutoQuality {
     this.rest = 20;
     this.idle = ms;
     return back ? 'ratio' : null;
+  }
+
+  /** 1回おきに、同じ間隔で描く */
+  private steady(at: number) {
+    this.pace = 2;
+    this.strain = false;
+    this.at = at;
+    this.test = this.from = null;
+    this.slow = this.bad = this.calm = this.awful = 0;
+    this.tried = Infinity;
+    this.pause(0.25);
+    return 'ratio' as const;
   }
 
   private up(span: number, running: boolean) {

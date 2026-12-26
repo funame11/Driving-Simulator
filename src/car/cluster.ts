@@ -1,5 +1,6 @@
 import { CanvasTexture, SRGBColorSpace } from 'three';
 import type { CarSpec } from '../physics/specs';
+import { HAND } from '../world/materials';
 
 export interface ClusterState {
   power: boolean;
@@ -29,12 +30,17 @@ export class Cluster {
   private last = '';
   private shown = 0;
   private maxRpm: number;
+  /** 次に描き直すまでの時間 [s] */
+  private wait = 0;
 
   constructor(private spec: CarSpec) {
     const c = document.createElement('canvas');
-    c.width = 768;
-    c.height = 288;
-    this.g = c.getContext('2d')!;
+    // スマホでは画面に小さく映る。送る量を減らし、描く場所も、送るときに待たされない方にする
+    const k = HAND ? 0.75 : 1;
+    c.width = 768 * k;
+    c.height = 288 * k;
+    this.g = c.getContext('2d', { willReadFrequently: HAND })!;
+    this.g.scale(k, k);
     this.texture = new CanvasTexture(c);
     this.texture.colorSpace = SRGBColorSpace;
     this.texture.anisotropy = 4;
@@ -45,8 +51,11 @@ export class Cluster {
     // 針は少し遅れて動く。電源を入れたときは0から立ち上がる
     this.shown += ((s.power ? Math.abs(s.kmh) : 0) - this.shown) * Math.min(1, dt * 14);
     const key = [s.power, this.shown.toFixed(1), Math.round(s.rpm / 25), s.gear, s.left, s.right, s.belt, s.parking, s.lights, s.abs, s.esc, s.engine, Math.round(s.odo / 100), s.powerFlow.toFixed(2)].join();
-    if (key === this.last) return;
+    this.wait -= dt;
+    // 針の動きは、1秒に20回の描き直しで十分に見える
+    if (key === this.last || (HAND && this.wait > 0)) return;
     this.last = key;
+    this.wait = 0.048;
     const g = this.g;
     g.fillStyle = '#08090b';
     g.fillRect(0, 0, 768, 288);

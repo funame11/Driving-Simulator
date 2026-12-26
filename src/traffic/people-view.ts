@@ -1,7 +1,7 @@
 import { CanvasTexture, Color, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshBasicMaterial, PlaneGeometry, type Material, type Vector3 } from 'three';
 import type { Ground } from '../physics/ground';
 import { still } from '../world/builder';
-import { canvasTexture, getQuality } from '../world/materials';
+import { canvasTexture, getQuality, HAND } from '../world/materials';
 import { RAIN, personDepth, personMaterial, personShape, type Build } from './person';
 import type { PeopleSim, Person } from './people';
 
@@ -92,7 +92,7 @@ export class PeopleView {
 
   update(wet: boolean, eye: Vector3) {
     RAIN.value = wet ? 1 : 0;
-    const near = { low: 14, mid: 24, high: 36 }[getQuality()] ** 2;
+    const near = { low: 14, mid: 24, high: HAND ? 27 : 36 }[getQuality()] ** 2;
     for (const c of this.crowds.values()) { c.near.begin(); c.far.begin(); }
     this.under.count = 0;
     for (const p of this.sim.people) {

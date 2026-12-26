@@ -3,13 +3,14 @@ import { Fleet, underMaterial } from '../car/fleet';
 import { CARS } from '../physics/specs';
 import { Builder, still } from './builder';
 import { Kit } from './kit';
-import { getQuality, rng, type Materials } from './materials';
+import { getQuality, HAND, rng, type Materials } from './materials';
 
 export interface Tree { x: number; y: number; z: number; size: number; kind: number; turn: number; tint: number }
 export interface Parked { index: number; M: Matrix4; color: number }
 
 const Y = new Vector3(0, 1, 0);
 const KINDS = 6;
+const AROUND = [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]];
 
 /** 同じ形をまとめて描く入れ物。数が足りなくなったら作り直す */
 class Batch {
@@ -69,14 +70,18 @@ export class Field {
   private far: Batch[] = [];
   private tuft: Batch;
   private fleets: Fleet[];
+  /** 木・草・車を、前に並べた場所 */
   private at = new Vector3(1e9, 0, 0);
+  private grassAt = new Vector3(1e9, 0, 0);
   private carsAt = new Vector3(1e9, 0, 0);
+  /** 升目ごとの、草むらの高さ（生えない所は null）。地面を調べ直さなくてすむ */
+  private lawn = new Map<number, number | null>();
   private M = new Matrix4();
   private q = new Quaternion();
   private p = new Vector3();
   private s = new Vector3();
   private c = new Color();
-  dirty = true;
+  private dirty = true;
 
   constructor(m: Materials, private kindAt: (x: number, z: number) => number, private height: (x: number, z: number) => number) {
     const high = getQuality() === 'high';
@@ -107,6 +112,14 @@ export class Field {
     });
   }
 
+  /** 新しい区画ができた。near は、草むらの見える近さか */
+  changed(near: boolean) {
+    this.dirty = true;
+    if (!near) return;
+    this.lawn.clear();
+    this.grassAt.x = 1e9;
+  }
+
   private put(t: Tree) {
     this.q.setFromAxisAngle(Y, t.turn);
     this.M.compose(this.p.set(t.x, t.y, t.z), this.q, this.s.set(t.size, t.size * (0.9 + ((t.turn * 7) % 1) * 0.25), t.size));
@@ -114,11 +127,18 @@ export class Field {
   }
 
   update(eye: Vector3, trees: () => Iterable<Tree[]>, cars: () => Iterable<Parked[]>) {
-    const moved = this.at.distanceToSquared(eye);
-    if (this.dirty || moved > 64) {
+    // 一度に並べ直すと引っかかるので、1コマに1種類ずつにする。遠くへ移ったときは、まとめて行う
+    const far = this.at.distanceToSquared(eye) > 2500;
+    if (this.dirty) {
+      this.dirty = false;
+      this.at.x = this.carsAt.x = 1e9;
+    }
+    const q = getQuality();
+    let busy = false;
+    if (this.at.distanceToSquared(eye) > 64) {
+      busy = !far;
       this.at.copy(eye);
-      const q = getQuality();
-      const [n2, m2, f2] = q === 'high' ? [60 ** 2, 170 ** 2, 640 ** 2] : q === 'mid' ? [42 ** 2, 120 ** 2, 560 ** 2] : [24 ** 2, 70 ** 2, 400 ** 2];
+      const [n2, m2, f2] = q === 'high' ? (HAND ? [45, 130, 500] : [60, 170, 640]).map((r) => r ** 2) : q === 'mid' ? [42 ** 2, 120 ** 2, 560 ** 2] : [24 ** 2, 70 ** 2, 400 ** 2];
       const sets: Tree[][] = Array.from({ length: KINDS * 3 }, () => []);
       for (const list of trees()) for (const t of list) {
         const d = (t.x - eye.x) ** 2 + (t.z - eye.z) ** 2;
@@ -133,9 +153,13 @@ export class Field {
         }
         b.end();
       });
+    }
+    if (!busy && this.grassAt.distanceToSquared(eye) > 36) {
+      busy = !far;
+      this.grassAt.copy(eye);
       this.grass(eye, q === 'low' ? 0 : q === 'mid' ? 26 : 38);
     }
-    if (this.dirty || this.carsAt.distanceToSquared(eye) > 9) {
+    if (!busy && this.carsAt.distanceToSquared(eye) > 9) {
       this.carsAt.copy(eye);
       const near: [number, Parked][] = [];
       for (const list of cars()) for (const c of list) {
@@ -148,11 +172,11 @@ export class Field {
       for (const [d, c] of near) if (n[c.index]++ < 90) this.fleets[c.index].add(c.M, c.color, d);
       for (const f of this.fleets) f.end();
     }
-    this.dirty = false;
   }
 
   /** 足もとの草むら */
   private grass(eye: Vector3, reach: number) {
+    if (this.lawn.size > 20000) this.lawn.clear();
     const g = 1.25;
     this.tuft.begin(Math.ceil((reach * 2) / g) ** 2);
     for (let i = Math.ceil((eye.x - reach) / g); i * g < eye.x + reach; i++) for (let j = Math.ceil((eye.z - reach) / g); j * g < eye.z + reach; j++) {
@@ -161,11 +185,17 @@ export class Field {
       const x = (i + r - 0.5) * g;
       const z = (j + ((r * 17) % 1) - 0.5) * g;
       if (r < 0.25 || (x - eye.x) ** 2 + (z - eye.z) ** 2 > reach * reach) continue;
-      if ([[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]].some(([a, b]) => this.kindAt(x + a, z + b) !== 0)) continue;
+      const key = i * 1048576 + j;
+      let y = this.lawn.get(key);
+      if (y === undefined) {
+        y = AROUND.some(([a, b]) => this.kindAt(x + a, z + b) !== 0) ? null : this.height(x, z);
+        this.lawn.set(key, y);
+      }
+      if (y === null) continue;
       // 遠いほど低くして、急に消えて見えないようにする
       const s = (0.4 + ((r * 31) % 1) * 0.6) * Math.min(1, 1.6 * (1 - Math.hypot(x - eye.x, z - eye.z) / reach));
       this.q.setFromAxisAngle(Y, r * 20);
-      this.M.compose(this.p.set(x, this.height(x, z), z), this.q, this.s.set(s, s * 0.8, s));
+      this.M.compose(this.p.set(x, y, z), this.q, this.s.set(s, s * 0.8, s));
       this.c.setRGB(0.8, 0.85, 0.65);
       this.tuft.add(this.M, this.c);
     }
