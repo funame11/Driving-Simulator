@@ -9,6 +9,7 @@ import { Vehicle } from './physics/vehicle';
 import type { Settings } from './settings';
 import { TrafficSim } from './traffic/sim';
 import { TrafficView } from './traffic/view';
+import { turnBack } from './turnback';
 import { still } from './world/builder';
 import { buildCity } from './world/city';
 import { Environment } from './world/env';
@@ -74,6 +75,8 @@ export class Session {
   private target: Stall | null = null;
   onImpact: (label: string, speed: number) => void = () => {};
   onBlink: (on: boolean) => void = () => {};
+  /** 街の端に着いて、車の向きを変えたとき */
+  onTurnBack: () => void = () => {};
   private mats: Materials | null = null;
   private traffic: TrafficSim | null = null;
   private trafficView: TrafficView | null = null;
@@ -307,6 +310,21 @@ export class Session {
     this.mirrors?.fit({ left: width('left', 0.13), right: width('right', 0.13), room: width('room', 0.37), back: width('back', 0.3) });
   }
 
+  /** 街の端では、見えない壁にぶつかる前に、来たほうへ向きを変える */
+  private keepInside(outside: (x: number, z: number) => boolean) {
+    const v = this.vehicle;
+    const reach = v.spec.wheelbase / 2 + v.spec.frontOverhang + 2.5 + v.speed * 0.15;
+    if (!outside(this.at.x - Math.sin(v.yaw) * reach, this.at.z - Math.cos(v.yaw) * reach)) return;
+    const cars = this.traffic?.cars ?? [];
+    const p = turnBack({ x: this.at.x, z: this.at.z, yaw: v.yaw }, v.spec, this.world, (x, z, r) => [
+      ...this.grid.near(x, z, r, []), ...cars.filter((c) => Math.hypot(c.x - x, c.z - z) < r + c.length).map((c) => box(c.x, c.z, 0.86, c.length / 2, c.yaw, OTHER_CAR)),
+    ]);
+    v.place(p.x, p.z, p.yaw, this.world.ground);
+    v.origin(this.at);
+    this.chase.ready = false;
+    this.onTurnBack();
+  }
+
   /** 1コマ進める。running が false なら車は動かさない */
   update(dt: number, running: boolean, d: Drive, clock: string) {
     const v = this.vehicle;
@@ -351,6 +369,7 @@ export class Session {
         }
       }
       v.origin(this.at);
+      if (w.outside && v.speed > 0.3) this.keepInside(w.outside);
     }
     const yaw = v.yaw;
     const dx = -Math.sin(yaw);

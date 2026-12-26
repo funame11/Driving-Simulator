@@ -57,6 +57,8 @@ export interface World {
   load?: (x: number, z: number) => Promise<void>;
   /** 車の位置に合わせて、まわりを読み込み、遠くを捨てる。走ってよければ true */
   follow?: (x: number, z: number) => boolean;
+  /** 作ってある街の外か。外へ出そうになった車は、向きを変えて戻す */
+  outside?: (x: number, z: number) => boolean;
   /** 街灯の並びが変わったときに呼ぶ */
   onLamps?: () => void;
   /** 他の車を、プレイヤーからこの距離の中だけに走らせる [m] */

@@ -172,7 +172,6 @@ export function* buildTile(t: TileData, P: Plan, out: TileParts) {
   yield;
   for (const [pts, w] of P.ix.bridges) smallBridge(P, pts, w, t, k, colliders, inside);
   for (const [x, z, kind, name] of P.ix.stops) if (kind === 'bus_stop' && inside(x, z)) busStop(x, z, name, k, t, board, colliders, free);
-  for (const n of P.ix.nodes) if (n.end && inside(n.x, n.z)) { deadEnd(P, P.ix.nodes.indexOf(n), k, colliders); yield; }
   yield* railway(P, t, k, inside);
   yield* buildOver(P.over, t, k, colliders, inside);
   yield* fences(t, k, colliders, (x, z) => P.nearMain(x, z) < 26 && fronts.some(([a, b]) => Math.hypot(a - x, b - z) < 16) && walls.some((c) => Math.hypot(c.x - x, c.z - z) < Math.hypot(c.hx, c.hz) + 2));
@@ -632,46 +631,6 @@ function busStop(x: number, z: number, name: string, k: Kit, t: TileData, board:
     colliders.push(circle(px, pz, 0.2, 'バス停'));
     return;
   }
-}
-
-/** 道の中心線までの距離 */
-function apart(e: RouteEdge, [x, z]: XZ) {
-  let best = Infinity;
-  for (let i = 1; i < e.x.length; i++) {
-    const [ux, uz] = [e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]];
-    const t = Math.max(0, Math.min(1, ((x - e.x[i - 1]) * ux + (z - e.z[i - 1]) * uz) / (ux * ux + uz * uz)));
-    best = Math.min(best, Math.hypot(e.x[i - 1] + ux * t - x, e.z[i - 1] + uz * t - z));
-  }
-  return best;
-}
-
-/** 走れる道の終わり */
-function deadEnd(P: Plan, node: number, k: Kit, colliders: Collider[]) {
-  const e = P.ix.edges.find((q) => q.a === node || q.b === node);
-  if (!e) return;
-  const end = e.b === node;
-  const q = along(e, end ? e.len - 1 : 1);
-  const yaw = q.yaw + (end ? 0 : Math.PI);
-  const c = new Kit(k.b, k.m, P.base);
-  const y = c.h(q.x, q.z);
-  // すぐ横を通る道には、はみ出さない
-  const beside = P.ix.edges.filter((r) => r !== e && r.x.some((x, i) => Math.hypot(x - q.x, r.z[i] - q.z) < 20));
-  const [L, R] = [1, -1].map((o) => {
-    let d = q.car / 2;
-    while (d > 0.4 && beside.some((r) => apart(r, shiftAt(q, o * d)) < r.car[0] / 2 + 0.5)) d -= 0.2;
-    return o * d;
-  });
-  const wide = L - R;
-  const n = Math.max(1, Math.round(wide / 2.1));
-  for (let i = 0; i < n; i++) {
-    const o = R + ((i + 0.5) / n) * wide;
-    const [x, z] = shiftAt(q, o);
-    k.b.box(k.m.metal, x, y + 0.72, z, 1.6, 0.26, 0.05, { rot: yaw, color: 0xe2b21c, bottom: true });
-    k.b.box(k.m.metal, x, y + 0.4, z, 1.6, 0.14, 0.05, { rot: yaw, color: 0x2a2a28, bottom: true });
-    for (const s of [-0.7, 0.7]) k.b.box(k.m.metal, x + s * Math.cos(yaw), y, z - s * Math.sin(yaw), 0.05, 0.98, 0.5, { rot: yaw, color: 0xd6d8d6 });
-  }
-  k.plate('この先 走れません', '#f3c11b', '#1b1b1b', q.x, y + 1.05, q.z, yaw, 2.6, 0.5);
-  colliders.push(box(...shiftAt(q, (L + R) / 2), wide / 2, 0.3, yaw, '通行止め'));
 }
 
 /** 線路：砂利・まくらぎ・レール・架線柱 */
