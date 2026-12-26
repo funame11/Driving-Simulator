@@ -39,6 +39,12 @@ export class Face {
     const [a, b, c, d] = uv;
     this.k.b.poly(m, [this.at(u - w / 2, v, out), this.at(u + w / 2, v, out), this.at(u + w / 2, v + h, out), this.at(u - w / 2, v + h, out)], { color, cast, uvs: [[a, b], [c, b], [c, d], [a, d]] });
   }
+  /** 窓や店のガラス。uv は左下からの長さ、色の代わりに [幅, 高さ, 種類] を渡す（street-skin.ts） */
+  pane(m: Material, u: number, v: number, w: number, h: number, out: number, code: number) {
+    const n: P3 = [this.nx, 0, this.nz];
+    const c: P3 = [w, h, code];
+    this.k.b.card(m, [this.at(u - w / 2, v, out), this.at(u + w / 2, v, out), this.at(u + w / 2, v + h, out), this.at(u - w / 2, v + h, out)], [n, n, n, n], [c, c, c, c], [[0, 0], [w, 0], [w, h], [0, h]]);
+  }
   box(m: Material, u: number, v: number, w: number, h: number, depth: number, color: number, out = 0, cast = true) {
     const [x, y, z] = this.at(u, v, out + depth / 2);
     this.k.b.box(m, x, y, z, w, h, depth, { rot: this.rot, color, bottom: true, cast });

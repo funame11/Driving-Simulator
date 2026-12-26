@@ -193,9 +193,16 @@ export class TileData {
     return this.kind[j * SIDE + i];
   }
 
-  /** 草の生える、土の見えている所か。橋の脇と水面を除く */
+  /** 店の前の舗装 [x, y, z, 幅の半分, 奥行きの半分, 向き] */
+  readonly paved: number[][] = [];
+
+  /** 草の生える、土の見えている所か。橋の脇と水面と、舗装した所を除く */
   bare(x: number, z: number) {
     if (this.kindAt(x, z) !== 0) return false;
+    for (const [px, , pz, hw, hd, rot] of this.paved) {
+      const [dx, dz, c, s] = [x - px, z - pz, Math.cos(rot), Math.sin(rot)];
+      if (Math.abs(dx * c - dz * s) < hw && Math.abs(dx * s + dz * c) < hd) return false;
+    }
     const y = this.under(x, z);
     return Math.abs(this.base(x, z) - y) < 0.3 && y * 100 > this.wet;
   }
