@@ -82,6 +82,7 @@ npm test         # 車の動き・道路・他の車・操作のテスト
 - `src/traffic` 信号、車線、他の車・歩行者・自転車の動き
 - `src/car` 車の外観、運転席、メーター、ミラー
 - `tools/ginza` `tools/route` 銀座と、関東の街のデータを作り直すための道具
+- `tools/surface.py` 壁と屋根の質感の絵（`src/assets/surface.webp`）を作り直すための道具
 - `public/route` 関東の街のデータ。走りながら、車のまわりの分だけを読み込む
 - `src/input` `src/ui` 操作と画面表示
 - `src/lessons.ts` 練習の一覧とポイント
