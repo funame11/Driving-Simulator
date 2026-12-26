@@ -25,7 +25,7 @@ export interface Mouth { s: number; side: 1 | -1; half: number }
 export interface Cycle { side: 1 | -1; lane: boolean; from: number; to: number }
 /** 青い帯の幅 [m] */
 const CYCLE = 1.3;
-const BLUE = 0x2e4a78;
+const BLUE = 0x3a5078;
 
 /** 区画を作るときに、道全体から引く情報 */
 export interface Plan {
