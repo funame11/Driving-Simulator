@@ -29,7 +29,7 @@ export class WalkMap {
     /** 街を作り終えた所か */
     readonly ready: (x: number, z: number) => boolean,
     /** 車線の中心から r [m] より近いか */
-    private nearLane: (x: number, z: number, r: number) => boolean,
+    readonly nearLane: (x: number, z: number, r: number) => boolean,
     /** 駅の入口など、人が立って待つ所 [x, z, 向き] */
     readonly posts: [number, number, number][] = [],
     /** 人の多い所 [x, z] */
@@ -141,8 +141,8 @@ export class WalkMap {
   }
 
   /** 物がなく、車の通り道からも離れた所か */
-  safe(x: number, z: number, r: number) {
-    return !this.nearLane(x, z, 1.4) && this.free(x, z, r);
+  safe(x: number, z: number, r: number, lane = 1.4) {
+    return !this.nearLane(x, z, lane) && this.free(x, z, r);
   }
 
   /** 交差点の角を曲がって、となりの道の歩道へ出る道のり。通れなければ null */

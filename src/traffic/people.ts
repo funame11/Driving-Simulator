@@ -45,6 +45,8 @@ export interface Person {
   clear: boolean;
   /** 横断歩道の上で、止まっている車が動くのを待っているか */
   held: boolean;
+  /** まだ動かしていない時間。遠くの人は、まとめて動かす */
+  lag: number;
 }
 
 interface Mover { x: number; z: number; dx: number; dz: number; speed: number; length: number }
@@ -66,7 +68,7 @@ export class PeopleSim {
 
   constructor(readonly map: WalkMap, walkers: number, bikes: number, readonly reach: number, eye: { x: number; z: number }) {
     const make = (bike: boolean): Person => {
-      const p: Person = { id: this.people.length, bike, look: this.r(), x: 0, z: 0, yaw: 0, v: 0, pace: bike ? 2.7 + this.r() * 1.1 : 1.05 + this.r() * 0.5, phase: this.r() * 6.28, on: false, state: 'walk', edge: null, side: 1, dir: 1, s: 0, f: 0.5, o: 0, plan: 'corner', zebra: null, spread: 0, t: 0, pts: [], to: null, halt: 0, stuck: 0, check: 0, clear: true, held: false };
+      const p: Person = { id: this.people.length, bike, look: this.r(), x: 0, z: 0, yaw: 0, v: 0, pace: bike ? 2.7 + this.r() * 1.1 : 1.05 + this.r() * 0.5, phase: this.r() * 6.28, on: false, state: 'walk', edge: null, side: 1, dir: 1, s: 0, f: 0.5, o: 0, plan: 'corner', zebra: null, spread: 0, t: 0, pts: [], to: null, halt: 0, stuck: 0, check: 0, clear: true, held: false, lag: 0 };
       this.people.push(p);
       return p;
     };
@@ -171,7 +173,12 @@ export class PeopleSim {
         this.place(p, eye, this.reach * 0.55, ok);
       }
     }
-    for (const p of this.people) if (p.on) this.step(p, dt, player, cars);
+    for (const p of this.people) if (p.on) {
+      p.lag += dt;
+      if (p.lag < 0.045 && Math.hypot(p.x - eye.x, p.z - eye.z) > (p.bike ? 80 : 45)) continue;
+      this.step(p, Math.min(p.lag, 0.1), player, cars);
+      p.lag = 0;
+    }
     this.report();
   }
 
@@ -291,12 +298,16 @@ export class PeopleSim {
     const spread = p.plan === 'cross' && p.zebra ? p.spread : 0;
     const goal = (p.plan === 'cross' && p.zebra ? p.zebra.s : this.map.limit(e, end)) + spread;
     const rest = (goal - p.s) * p.dir;
-    const s = p.s + p.dir * Math.min(d, Math.max(0, rest));
+    let s = p.s + p.dir * Math.min(d, Math.max(0, rest));
     if (s !== p.s) {
-      const n = along(e, s);
-      const spot = (k: { x: number; z: number; lx: number; lz: number }) => this.map.free(k.x + k.lx * p.o * p.side, k.z + k.lz * p.o * p.side, 0.2);
+      let n = along(e, s);
+      const was = along(e, p.s);
+      // 曲がった道の外側では、道の中心より長く進むことになるので、そのぶん縮める
+      const far = Math.hypot(n.x + n.lx * p.o * p.side - was.x - was.lx * p.o * p.side, n.z + n.lz * p.o * p.side - was.z - was.lz * p.o * p.side);
+      if (far > d * 1.05) n = along(e, (s = p.s + ((s - p.s) * d) / far));
+      const spot = (k: { x: number; z: number; lx: number; lz: number }) => this.map.safe(k.x + k.lx * p.o * p.side, k.z + k.lz * p.o * p.side, 0.2, 1.34);
       // 物に当たる手前で止まる。もう重なっているなら、抜け出す
-      if (spot(n) || !spot(along(e, p.s))) p.s = s;
+      if (spot(n) || !spot(was)) p.s = s;
       else p.v = p.check = 0;
     }
     let to = this.map.lateral(e, p.side, p.s, p.f);
@@ -304,8 +315,8 @@ export class PeopleSim {
     const q = along(e, p.s);
     const slide = Math.max(0.5 * dt, d * 0.45);
     const o = p.o + Math.max(-slide, Math.min(slide, to - p.o));
-    // 物のあるほうへは寄らない
-    if (o !== p.o && this.map.free(q.x + q.lx * o * p.side, q.z + q.lz * o * p.side, 0.22)) p.o = o;
+    // 物のあるほうや、車の通り道のほうへは寄らない
+    if (o !== p.o && (o > p.o || !this.map.nearLane(q.x + q.lx * o * p.side, q.z + q.lz * o * p.side, 1.34)) && this.map.free(q.x + q.lx * o * p.side, q.z + q.lz * o * p.side, 0.22)) p.o = o;
     [p.x, p.z] = [q.x + q.lx * p.o * p.side, q.z + q.lz * p.o * p.side];
     if ((goal - p.s) * p.dir > 0.05) return;
     if (p.plan === 'cross' && p.zebra) {
